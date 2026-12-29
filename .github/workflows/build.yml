@@ -1,0 +1,29 @@
+name: Build offline HTML
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: npm run check
+      - name: Check reproducibility
+        run: |
+          cp dist/defocus.html "$RUNNER_TEMP/first.html"
+          npm run build
+          cmp "$RUNNER_TEMP/first.html" dist/defocus.html
+      - uses: actions/upload-artifact@v7
+        with:
+          path: dist/defocus.html
+          archive: false
+          if-no-files-found: error
+      - name: Browser test dependencies (CI only)
+        run: npm install --no-save --package-lock=false --ignore-scripts --no-audit --no-fund playwright-core@1.58.2
+      - name: Chrome offline smoke test
+        run: node scripts/smoke.mjs
