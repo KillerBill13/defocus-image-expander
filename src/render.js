@@ -1,4 +1,5 @@
 import { check } from './binary.js';
+import { placeForeground, fillCanvas } from './foreground.js';
 import { geometry } from './geometry.js';
 import { colorPlan, prepareColor } from './color/policy.js';
 import { convertSample } from './color/transfer.js';
@@ -61,45 +62,47 @@ function compositeBlock(im,plan,pixels,geo,ctx){
     }
   }
 }
-export async function render(im,c,progress=()=>{}){
-  const geo=geometry(im.w,im.h,c);
-  const {w,h,W,H,left,top,right,bottom,R,sigma}=geo;
+function blurBackground(im,pixels,g,ctx,tile,stats,progress){
+  const {w,h,W,H,left,top,right,bottom,R,sigma}=g;
+  const kernel=makeKernel(R,sigma);
+  stats.discreteVariance=kernel.variance;
+  stats.integralAdjustment=kernel.correction;
+  stats.grayPass=ctx.fastGray;
+  const areas=g.mode==='blur'?[[0,0,W,H]]:[
+    [0,0,left,H],[left+w,0,right,H],[left,0,w,top],[left,top+h,w,bottom]
+  ];
+  const count=g.mode==='blur'?W*H:W*H-w*h;
+  let done=0;
+  for(const [sx,sy,sw,sh] of areas){
+    if(!sw||!sh)continue;
+    for(let y=sy;y<sy+sh;y+=tile)for(let x=sx;x<sx+sw;x+=tile){
+      const bw=Math.min(tile,sx+sw-x),bh=Math.min(tile,sy+sh-y);
+      const block=makeBlockPlan(im,g,{x,y,bw,bh},kernel);
+      compositeBlock(im,block,pixels,g,ctx);
+      done+=bw*bh;
+      progress('散焦',.05+.44*done/count);
+    }
+  }
+}
+
+export async function render(im,c,progress=()=>{},geo=geometry(im.w,im.h,c)){
+  const {w,h,W,H,blur,changed}=geo;
   check(im.data.length===w*h*4,'解码样本数量错误');
-  const notes=[...(im.notes||[])],changed=W!==w||H!==h;
-  const max=c.high?65535:im.max;
-  const policy=colorPlan(im,c,changed,notes);
+  const notes=[...(im.notes||[])],max=c.high?65535:im.max;
+  const policy=colorPlan(im,c,blur,notes,changed);
   const memory=planMemory(geo,im.max,max,c,c.sourceBytes||0,!!policy.profile,!!policy.cms);
-  const {tile}=memory,features=examine(im);
+  const features=examine(im);
   const pixels=new (max===65535?Uint16Array:Uint8Array)(W*H*4);
   const stats=opticsStats(geo);
-  if(changed){
-    const kernel=makeKernel(R,sigma);
-    stats.discreteVariance=kernel.variance;stats.integralAdjustment=kernel.correction;
-    const {cms,tabs}=await prepareColor(policy,im,max,c,notes);
-    const fastGray=!cms&&features.gray&&tabs[0]===tabs[1]&&tabs[0]===tabs[2];
-    stats.grayPass=fastGray;
-    try{
-      const ctx={...features,fastGray,max,cms,tabs,narrow:policy.narrow,
-        xyz:cms?cms.input(im):null,dither:c.dither&&max===255};
-      const sides=[[0,0,left,H],[left+w,0,right,H],[left,0,w,top],[left,top+h,w,bottom]];
-      let done=0;
-      for(const [sx,sy,sw,sh] of sides){
-        if(!sw||!sh)continue;
-        for(let y=sy;y<sy+sh;y+=tile)for(let x=sx;x<sx+sw;x+=tile){
-          const bw=Math.min(tile,sx+sw-x),bh=Math.min(tile,sy+sh-y);
-          const block=makeBlockPlan(im,geo,{x,y,bw,bh},kernel);
-          compositeBlock(im,block,pixels,geo,ctx);
-          done+=bw*bh;
-          progress('线性光散焦',.05+.44*done/(W*H-w*h));
-        }
-      }
-    }finally{cms?.close();}
-  }
-  for(let y=0;y<h;y++){
-    const from=y*w*4,to=((top+y)*W+left)*4;
-    if(im.max===max)pixels.set(im.data.subarray(from,from+w*4),to);
-    else for(let i=0;i<w*4;i++)pixels[to+i]=convertSample(im.data[from+i],im.max,max,policy.narrow&&i%4!==3);
-  }
+  if(geo.mode==='fill'&&changed)fillCanvas(pixels,c.fill??'#ffffff',max,policy);
+  const {cms,tabs}=blur?await prepareColor(policy,im,max,c,notes):{};
+  try{
+    const ctx={...features,max,cms,tabs,narrow:policy.narrow,
+      fastGray:blur&&!cms&&features.gray&&tabs[0]===tabs[1]&&tabs[0]===tabs[2],
+      xyz:cms?cms.input(im):null,dither:c.dither&&max===255};
+    if(blur)blurBackground(im,pixels,geo,ctx,memory.tile,stats,progress);
+    placeForeground(im,pixels,geo,ctx);
+  }finally{cms?.close();}
   return {data:pixels,w:W,h:H,max,color:policy.color,gray:im.gray,geo,notes,
     info:{stats,memory,profile:policy.name,level:policy.level,narrow:policy.narrow}};
 }

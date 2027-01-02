@@ -1,5 +1,6 @@
 import { makeSample } from './sample.js';
 import { archive } from './zip.js';
+import { geometry, thumbnail } from '../geometry.js';
 import { metrics } from './metrics.js';
 
 'use strict';
@@ -102,10 +103,9 @@ async function preview(id){
     if(x){img=new Image();img.src=x.url;await img.decode();}
     if(id!==revision)return;
     const W=img.naturalWidth||img.width,H=img.naturalHeight||img.height;
-    const p=c.rw/c.rh;
-    const zoom=Math.min(1,850/Math.max(W,H*p),640/Math.max(H,W/p));
+    const {w,h}=thumbnail(geometry(W,H,c));
     const small=document.createElement('canvas');
-    const w=small.width=Math.max(1,Math.round(W*zoom)),h=small.height=Math.max(1,Math.round(H*zoom));
+    small.width=w;small.height=h;
     const ctx=small.getContext('2d',{willReadFrequently:true});
     ctx.imageSmoothingQuality='high';ctx.drawImage(img,0,0,w,h);
     if(original)showCanvas(img===sample?sample:small);

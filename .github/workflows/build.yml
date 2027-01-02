@@ -67,6 +67,6 @@ jobs:
             git push origin HEAD:gh-pages
           elif [ "$GITHUB_EVENT_NAME" != workflow_dispatch ]; then
             exit 0
+          else
+            gh api --method POST "repos/$GITHUB_REPOSITORY/pages/builds"
           fi
-          # A push made with GITHUB_TOKEN does not itself trigger the Pages build.
-          gh api --method POST "repos/$GITHUB_REPOSITORY/pages/builds"

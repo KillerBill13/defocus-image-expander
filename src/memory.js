@@ -15,7 +15,7 @@ export function planMemory(geo,inputMax,max,c,bytes=0,icc=false,complex=false){
   const source=w*h*(inputMax===255?4:8),pixels=W*H*(max===255?4:8);
   const fixed=bytes+16*MiB+(icc?36*MiB:0);
   const {d,g,halo}=support(R,sigma);
-  // 分阶段峰值。候选压缩只计数，胜者第二遍压缩才保留分片，最后合并为 PNG。
+  // 分阶段峰值。候选压缩只计数，胜者第二遍压缩直接写入 PNG。
   const raw=pixels+H,compressed=Math.ceil(raw*1.04)+1048576;
   const rowBytes=Math.max(w,h,W)*8;
   const decode=fixed+source*(c.bitmap?3:1)+rowBytes*4;
@@ -23,14 +23,14 @@ export function planMemory(geo,inputMax,max,c,bytes=0,icc=false,complex=false){
   const verify=fixed+source+pixels+compressed+rowBytes*4;
   const limit=memoryLimit(c);
   function usage(tile){
-    if(W===w&&H===h)return fixed+source+pixels;
+    const cms=complex?w*h*24+64*MiB:0;
+    const tables=(inputMax+max+2)*8*4;
+    if(!geo.blur)return fixed+source+pixels;
     const bw=Math.min(tile,W),bh=Math.min(tile,H);
     const n=bw+2*halo,m=bh+2*halo,cols=bw+2*d;
     const plans=(n+m)*48;
     const ring=8*cols*(2*g+1),workspace=8*(12*n+6*cols);
     const planes=8*bw*bh*(complex?4:2);
-    const tables=(inputMax+max+2)*8*4;
-    const cms=complex?w*h*24+64*MiB:0;
     return fixed+source+pixels+plans+ring+workspace+planes+tables+cms+1024*(d+1);
   }
   const manual=c.tile===0?Math.max(W,H):c.tile;

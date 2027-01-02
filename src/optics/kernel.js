@@ -81,9 +81,9 @@ export function makeKernel(R,sigma){
   return {...disk,g,weights,halo,variance};
 }
 export function opticsStats(geo) {
-  if(geo.W===geo.w&&geo.H===geo.h)return null;
+  if(!geo.blur)return null;
   const {R,sigma,scale}=geo,variance=R*R/4+sigma*sigma;
   const {halo,combined}=support(R,sigma);
   return {R,sigma,variance,effective:Math.sqrt(variance),support:halo,combined,
-    total:Math.sqrt(variance+scale*scale/3),ee80:R*energyRadius(sigma/R)};
+    total:Math.sqrt(variance+(scale===1?0:scale*scale/3)),ee80:R*energyRadius(sigma/R)};
 }

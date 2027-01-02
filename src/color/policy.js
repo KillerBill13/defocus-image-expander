@@ -5,7 +5,7 @@ import { srgb, standard, channelTables } from './transfer.js';
 import { openCMS } from './cms.js';
 
 const srgbXY=[31270,32900,64000,33000,30000,60000,15000,6000];
-export function colorPlan(im,c,changed,notes){
+export function colorPlan(im,c,changed,notes,edited=changed){
   const m=Object.fromEntries(im.color),out=[];
   const narrow=m.cICP?.[3]===0;
   let profile;
@@ -21,7 +21,7 @@ export function colorPlan(im,c,changed,notes){
   for(const [t,v] of im.color){
     if(t==='sRGB'&&m.iCCP)continue;
     if((t==='cHRM'||t==='gAMA')&&mismatch)continue;
-    if(t==='cLLI'&&changed){notes.push('扩图后移除旧 cLLI 亮度统计');continue;}
+    if(t==='cLLI'&&edited){notes.push('扩图后移除旧 cLLI 亮度统计');continue;}
     if(t==='mDCV'&&(!m.cICP||![16,18].includes(m.cICP[1])||dv(v).getUint32(16)<dv(v).getUint32(20)))continue;
     out.push([t,v]);
   }
@@ -36,7 +36,7 @@ export function colorPlan(im,c,changed,notes){
     }else notes.push(changed?'无传递标记，假定 sRGB，不新增标记':'未新增色彩标记');
     name='sRGB 假设';
   }
-  if(!changed)return {narrow,color:out,name:'原样本直通',level:'直通'};
+  if(!changed)return {narrow,profile,color:out,name:'原样本直通',level:'直通'};
   try{
     if(m.cICP)[name,fn]=standard(m.cICP[1]);
     else if(profile){

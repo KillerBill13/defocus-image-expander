@@ -9,6 +9,8 @@ export function mapAxis(n,N,start,len,scale) {
       const a=((f+k-1)%(2*n)+2*n)%(2*n);
       idx[j+k]=a<n?a:2*n-1-a;
     }
+    // 原尺寸散焦直接对原片卷积，跳过 B 样条重建。
+    if(scale===1&&n===N){wt[j+1]=1;continue;}
     const t2=t*t,t3=t2*t;
     wt[j]=(1-t)**3/6;wt[j+1]=(4-6*t2+3*t3)/6;
     wt[j+2]=(1+3*t+3*t2-3*t3)/6;wt[j+3]=t3/6;
