@@ -1,6 +1,5 @@
 import { crc } from './binary.js';
 import { geometry, thumbnail } from './geometry.js';
-import { opticsStats } from './optics/kernel.js';
 import { checkInput } from './memory.js';
 import { render } from './render.js';
 import { processImage } from './engine.js';
@@ -15,7 +14,7 @@ self.onmessage=async ({data:m})=>{
       const c={...m.cfg,high:false,dither:false,
         approx:false,tagSRGB:false,memory:128,reserved:0};
       const im=await render({data:m.data,w:thumb.w,h:thumb.h,max:255,color:[]},c,undefined,thumb);
-      self.postMessage({id,preview:true,data:im.data,w:im.w,h:im.h,g,stats:opticsStats(g)},[im.data.buffer]);
+      self.postMessage({id,preview:true,data:im.data,w:im.w,h:im.h,g},[im.data.buffer]);
       return;
     }
     checkInput(m.file.size,m.cfg);

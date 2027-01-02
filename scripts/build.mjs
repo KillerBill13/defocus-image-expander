@@ -22,7 +22,7 @@ function bundle(entry){
         if(!dep.names.includes(key))throw Error(file+' 引用不存在的导出 '+key);
       }
       return 'const {'+keys+'}='+dep.id+';';
-    }).replace(/^export ((?:async )?function|class|const) (\w+)/gm,(_,decl,name)=>{
+    }).replace(/^export ((?:async )?function|class|const) ([A-Za-z_$][\w$]*)/gm,(_,decl,name)=>{
       names.push(name);return decl+' '+name;
     });
     visiting.delete(file);

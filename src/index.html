@@ -21,66 +21,122 @@
 </svg>
 <header class="wrap top bar">
  <div class="row brand"><svg viewBox="0 0 42 42" aria-hidden="true"><rect x="1" y="1" width="40" height="40" rx="12" fill="#115c4d" stroke="none"/><path d="M13 10H8v22h5m16-22h5v22h-5" stroke="#a6debe" stroke-width="1.9"/><rect x="15" y="8" width="12" height="26" rx="2" fill="#ecf8ed" stroke="none"/><circle cx="21" cy="16" r="3.4" stroke="none" fill="#e39a49"/><path d="M15 28l4-6 3 3 5-5v11H15Z" fill="#5fa389" stroke="none"/></svg><h1>散焦扩图</h1></div>
- <div class="row"><span class="privacy row"><svg><use href="#shield"/></svg>本机处理，无需上传</span><button class="plain" id="guide">使用说明</button></div>
+ <div class="row"><span class="privacy row"><svg><use href="#shield"/></svg>图片仅在本机处理</span><button class="plain" id="guide">使用说明</button></div>
 </header>
 <main class="wrap">
-<section class="panel preview">
- <div class="bar"><div class="row"><h2>效果预览</h2><span id="badge" class="chip">示例图</span></div><div class="switch" role="group" aria-label="预览内容"><button id="before" aria-pressed="false">原图</button><button id="after" aria-pressed="true">扩图</button></div></div>
- <div id="stage"><canvas id="art" aria-label="原图或扩图预览"></canvas><img id="finished" hidden alt="输出 PNG 预览"><div id="previewError" class="fail" hidden></div></div>
- <div class="bar dim"><div class="row"><span>原图</span><b id="srcDim">—</b><svg><use href="#arrow"/></svg><span>输出</span><b id="outDim">—</b></div><span id="zoom"></span></div>
- <details id="details" class="advanced report">
-  <summary>散焦参数与输出详情</summary>
-  <dl id="metrics"></dl>
-  <p class="hint">光学指标按实际输出尺寸计算。组合核与能量半径采用连续模型，含重建的标准差为估算值。处理完成后可查看实际离散核和编码方式。</p>
- </details>
-</section>
-<aside class="panel options">
- <div class="bar head"><h2>扩图设置</h2><button id="reset" class="plain"><svg><use href="#resetIcon"/></svg>重置</button></div>
- <fieldset id="controls">
-  <div class="field">
-   <div class="bar"><span class="heading">参考分辨率</span><span class="value" id="ratio"></span></div>
-   <div class="size"><input id="rw" type="number" min="1" max="1000000" aria-label="参考宽度" inputmode="numeric" required><button id="flip" class="icon" title="交换宽高" aria-label="交换宽高"><svg><use href="#swap"/></svg></button><input id="rh" type="number" min="1" max="1000000" aria-label="参考高度" inputmode="numeric" required></div>
-   <div class="preset"><button data-size="1920,1080">16:9</button><button data-size="1080,1920">9:16</button><button data-size="1600,1200">4:3</button><button data-size="1080,1080">1:1</button></div>
-   <p class="hint">只取宽高比，中心原图始终保留原尺寸。</p>
+<div class="workspace">
+<section class="panel preview" aria-label="图片预览">
+ <div class="bar"><div class="row"><h2>效果预览</h2><span id="badge" class="chip">示例</span></div>
+  <div class="switch" role="group" aria-label="预览内容">
+   <button id="background" aria-pressed="false" title="按原图比例预览整张散焦图">背景</button>
+   <button id="result" aria-pressed="true">成图</button>
   </div>
-  <div class="field"><label class="heading" for="exact">画布尺寸</label><select id="exact"><option value="exact">精确匹配比例</option><option value="one">只扩一个方向</option></select><p class="hint" id="modeHint"></p></div>
-  <div class="field"><div class="bar"><label class="heading" for="frac">散焦半径</label><span id="radius" class="value"></span></div>
-  <input type="range" id="frac" min="0.1" max="12" step="0.1"><div class="bar range-caption"><span>保留轮廓</span><span id="radiusPx"></span><span>柔化细节</span></div></div>
-  <label class="tick"><input type="checkbox" id="high"><span><strong>以 16 位输出</strong> <span class="chip">渐变推荐</span><span class="hint">保留更细腻的背景渐变。关闭时跟随原图位深，16 位 PNG 仍以 16 位导出。</span></span></label>
-  <details class="advanced">
-   <summary>色彩、量化与内存</summary>
-   <label class="field bar" for="soft"><strong>光圈柔化 σ / R</strong><span class="value" id="softVal"></span></label>
-   <input id="soft" type="range" min="0" max="1" step="0.01">
-   <label class="setting"><input id="approx" type="checkbox"><span>允许背景近似色彩<p class="hint">默认严格。若遇到不支持的复杂 ICC 或传递函数，勾选后允许用 sRGB 曲线近似，并在队列中标明。</p></span></label>
-   <label class="setting"><input id="tagSRGB" type="checkbox"><span>给无标记 PNG 写入 sRGB 标记</span></label>
-   <label class="setting"><input id="dither" type="checkbox"><span>仅对 8 位背景轻微抖动<p class="hint">使用固定坐标的有序抖动。中心原片和透明度不变。</p></span></label>
-   <label for="memory" class="heading">工作内存预算</label>
-   <select id="memory"><option value="256">256 MiB</option><option value="512">512 MiB</option><option value="1024" selected>1 GiB</option><option value="2048">2 GiB</option><option value="4096">4 GiB</option></select>
-   <p class="hint">按估算峰值选择分块，每次处理一张。已完成的文件占用部分预算，浏览器额外开销另计。</p>
-  </details>
- </fieldset>
- <div class="actions">
-  <button class="primary" id="start"><svg><use href="#expand"/></svg><span id="startText">开始处理</span></button>
-  <button id="saveAll" class="secondary" hidden><svg><use href="#down"/></svg><span id="saveText"></span></button>
-  <progress id="progress" value="0" max="1" hidden></progress>
-  <p class="hint" id="message" role="status" aria-live="polite">PNG 无损压缩 · 导出前逐像素校验</p>
  </div>
-</aside>
+ <div id="stage" aria-busy="true">
+  <canvas id="art" aria-label="效果预览"></canvas><img id="finished" hidden alt="处理结果">
+  <div id="previewError" role="status" hidden></div>
+ </div>
+ <div class="bar dim">
+  <div class="row"><span>原图</span><b id="srcDim">—</b><svg><use href="#arrow"/></svg><span id="viewLabel">输出</span><b id="outDim">—</b></div>
+  <span id="viewInfo"></span>
+ </div>
+</section>
 <section class="panel queue">
- <div class="bar"><div class="row"><h2>图片队列</h2><span class="chip" id="count">0</span></div><button class="plain" id="clear" hidden>清空</button></div>
- <div class="drop"><div class="row"><span class="inbox"><svg><use href="#upload"/></svg></span><div><strong>拖入图片或文件夹</strong><p class="hint">支持静态 PNG、JPEG 和 WebP</p></div></div>
+ <div class="bar"><div class="row"><h2>图片</h2><span class="chip" id="count">0</span></div><button class="plain" id="clear" hidden>清空</button></div>
+ <div class="drop"><div class="row"><span class="inbox"><svg><use href="#upload"/></svg></span><div><strong>拖入图片或文件夹</strong><p class="hint">PNG、JPEG、WebP</p></div></div>
  <div class="row"><button id="pick" class="outline"><svg><use href="#add"/></svg>选择图片</button><button id="folder" class="outline">选择文件夹</button></div></div>
  <input type="file" id="fileInput" accept="image/png,image/jpeg,image/webp,.jfif" multiple hidden><input type="file" id="folderInput" webkitdirectory multiple hidden>
  <div id="list"></div>
 </section>
+</div>
+<aside class="panel options">
+ <div class="bar head"><h2>处理设置</h2><button id="reset" class="plain"><svg><use href="#resetIcon"/></svg>重置</button></div>
+ <fieldset id="controls">
+  <div class="modes">
+   <label><input type="checkbox" id="blurOnly">全图散焦</label>
+   <label><input type="checkbox" id="simple">简易扩展</label>
+  </div>
+  <fieldset id="fillGroup" class="group" hidden>
+   <legend>背景填充</legend>
+   <div class="fills">
+    <label><input type="radio" name="fill" value="#ffffff" checked><i class="white"></i>白色</label>
+    <label><input type="radio" name="fill" value="#000000"><i class="black"></i>黑色</label>
+    <label><input type="radio" name="fill" value="transparent"><i class="checkers"></i>透明</label>
+    <label><input type="radio" name="fill" value="custom"><i id="swatch"></i>自定</label>
+   </div>
+   <div class="custom" id="customFill" hidden>
+    <input type="color" id="color" value="#487e71" aria-label="选择颜色">
+    <input type="text" id="hex" value="#487E71" aria-label="十六进制色值" pattern="#?[a-fA-F0-9]{6}" maxlength="7" required spellcheck="false" autocomplete="off">
+   </div>
+  </fieldset>
+  <fieldset class="group" id="canvasGroup">
+   <div class="bar"><h3>画布比例 <span id="ratio" class="value"></span></h3>
+    <select id="exact" aria-label="画布尺寸" title="精确匹配会补足整数像素以保持比例">
+     <option value="exact">精确匹配</option><option value="one">就近取整</option>
+    </select>
+   </div>
+   <div class="size"><input id="rw" type="number" min="1" max="1000000" aria-label="参考宽度" inputmode="numeric" required>
+    <button id="flip" class="icon" title="交换宽高" aria-label="交换宽高"><svg><use href="#swap"/></svg></button>
+    <input id="rh" type="number" min="1" max="1000000" aria-label="参考高度" inputmode="numeric" required>
+   </div>
+   <div class="preset"><button data-size="1920,1080">16:9</button><button data-size="1080,1920">9:16</button><button data-size="1600,1200">4:3</button><button data-size="1080,1080">1:1</button></div>
+   <div class="tune coverage">
+    <label for="size">原图占比</label>
+    <input type="range" id="size" min="1" max="100" step="1">
+    <div class="num"><input type="number" aria-label="原图占比百分数" id="sizeValue" min="1" max="100" step="1" inputmode="numeric" required><span>%</span></div>
+   </div>
+   <p class="hint">调低占比可加宽留边，原图尺寸不变。</p>
+  </fieldset>
+  <fieldset class="group" id="positionGroup">
+   <div class="bar"><h3>原图位置</h3><button id="center" class="plain">居中</button></div>
+   <div class="placement">
+    <button id="pad" type="button" aria-label="原图位置，拖动或用方向键微调，按回车居中" title="拖动定位 · 方向键微调 · 回车居中">
+     <span class="field-grid"><span id="point"></span></span>
+    </button>
+    <div class="offsets">
+     <label>水平 <span class="num"><input type="number" id="offsetX" step="1" value="0" aria-label="水平偏移"><span>px</span></span></label>
+     <label>垂直 <span class="num"><input type="number" id="offsetY" step="1" value="0" aria-label="垂直偏移"><span>px</span></span></label>
+    </div>
+   </div>
+  </fieldset>
+  <fieldset class="group" id="blurGroup">
+   <div class="bar"><h3>散焦</h3><span class="hint" id="radiusPx"></span></div>
+   <div class="tune">
+    <label for="frac">散焦半径</label><input type="range" id="frac" min="0.1" max="12" step="0.1">
+    <div class="num"><input type="number" aria-label="散焦半径百分数" id="fracValue" min="0.1" max="12" step="0.1" inputmode="decimal" required><span>%</span></div>
+   </div>
+   <div class="tune">
+    <label for="soft">光圈柔化</label><input type="range" id="soft" min="0" max="1" step="0.01">
+    <div class="num"><input type="number" aria-label="光圈柔化系数" id="softValue" min="0" max="1" step="0.01" inputmode="decimal" required></div>
+   </div>
+  </fieldset>
+  <details id="output" class="group">
+   <summary>输出与高级选项</summary>
+   <label class="setting"><input type="checkbox" id="high">8 位图也导出为 16 位 PNG</label>
+   <label class="setting"><input type="checkbox" id="dither">减轻 8 位散焦区域的色带</label>
+   <label class="setting"><input type="checkbox" id="approx">允许近似处理不支持的色彩配置</label>
+   <label class="setting"><input type="checkbox" id="tagSRGB">为无标记的 PNG 添加 sRGB 标记</label>
+   <div class="bar"><label for="memory">内存预算</label>
+    <select id="memory"><option value="256">256 MiB</option><option value="512">512 MiB</option><option value="1024">1 GiB</option><option value="2048">2 GiB</option><option value="4096">4 GiB</option></select>
+   </div>
+  </details>
+ </fieldset>
+ <div class="actions">
+  <div class="row"><button class="primary" id="start" disabled><svg><use href="#expand"/></svg><span id="startText">开始处理</span></button>
+  <button id="saveAll" class="secondary" hidden><svg><use href="#down"/></svg><span id="saveText"></span></button></div>
+  <progress id="progress" value="0" max="1" hidden aria-label="处理进度"></progress>
+  <p id="message" role="status" aria-live="polite" hidden></p>
+ </div>
+</aside>
 </main>
-<div id="veil" hidden>松开以添加到队列</div>
-<dialog id="help"><div class="bar"><h2>使用说明</h2><button class="icon" aria-label="关闭" id="closeGuide"><svg><use href="#close"/></svg></button></div>
- <h3>1　选择文件</h3><p>可多选图片、选择整个文件夹，或把它们直接拖到页面。支持静态 PNG、JPEG、WebP。文件不会上传，关闭页面前请保存结果。</p>
- <h3>2　调整比例和散焦</h3><p>参考分辨率只提供比例。精确模式采用能容纳原图的最小整数画布，必要时另一方向也会补少量像素。只扩一个方向时按最接近的整数取整，比例可能略有偏差。两侧余量为奇数时，右边或下边多 1 像素。</p>
- <p>预览使用浏览器缩小的 sRGB 图，HDR、ICC 和透明边缘以最终文件为准。导出时按全分辨率计算，背景等比放大，按色彩标记解码后用三次 B 样条和柔边圆形光圈处理，再居中裁切。相同比例时仅重新编码。</p>
- <h3>3　校验与保存</h3><p>点击开始处理。每张输出均可单独下载，也可一起保存为 ZIP。调整参数会重新生成预览，并清除旧参数的导出结果。</p>
- <p>PNG 优先使用 cICP，其次为 ICC、sRGB、gAMA。PQ 以显示光混合，HLG 以场景光混合。无传递标记的普通图像按 sRGB 处理，默认不添加标记。扩图后去除原 cLLI 统计。JPEG、WebP 使用浏览器解码的 sRGB 像素。保留原图透明度，只清零完全透明像素里的 RGB。输出剔除 EXIF、文字、缩略图等，不会消除可见像素中嵌入的水印。</p>
+<div id="veil" hidden>松开以添加图片</div>
+<dialog id="help" aria-labelledby="helpTitle"><div class="bar"><h2 id="helpTitle">使用说明</h2><button class="icon" aria-label="关闭" id="closeGuide"><svg><use href="#close"/></svg></button></div>
+ <h3>选图和预览</h3><p>拖入图片或文件夹，点选列表中的图片查看效果。“背景”单独预览原比例的全图散焦，不影响导出。“成图”显示最终构图。</p>
+ <h3>三种处理方式</h3><p>默认用散焦背景扩图。选“全图散焦”可按原尺寸模糊整张图片。选“简易扩展”可用纯色或透明留边。取消勾选即可恢复默认。</p>
+ <h3>画布和原图</h3><p>参考宽高只决定比例。精确匹配可能在另一方向多补几像素，就近取整允许比例略有偏差。原图占比越小，画布越大。</p>
+ <p>拖动田字格定位，方向键每次移动 1 像素，按住 Shift 移动 10 像素。批量处理时按每张图的可移动范围换算位置。</p>
+ <h3>散焦</h3><p>半径按画布短边的百分比计算。柔化为 0 时光圈边缘最清晰，数值越大，过渡越柔和。</p>
+ <h3>保存</h3><p>处理后可逐张保存 PNG 或打包下载 ZIP。预览是缩略图，颜色和细节以导出为准。更改参数或关闭页面前，请先保存结果。</p>
 </dialog>
 <script type="text/plain" id="worker">/*WORKER*/</script>
 <script>/*UI*/</script>
