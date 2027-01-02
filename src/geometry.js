@@ -9,7 +9,7 @@ export function geometry(w,h,c) {
   dimensions(w,h);
   const a=c.rw,b=c.rh;
   check([a,b].every(v=>Number.isSafeInteger(v)&&v>0&&v<=1000000),'请填写 1 至 1000000 的整数比例');
-  check(c.frac>=0.001&&c.frac<=0.25&&c.soft>=0.01&&c.soft<=1,'散焦参数超出范围');
+  check(c.frac>=0.001&&c.frac<=0.25&&c.soft>=0&&c.soft<=1,'散焦参数超出范围');
   const d=gcd(a,b), p=a/d,q=b/d;
   const k=Math.max(Math.ceil(w/p),Math.ceil(h/q));
   const W=c.exact?k*p:Math.max(w,Math.round(h*p/q));

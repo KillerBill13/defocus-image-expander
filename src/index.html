@@ -45,12 +45,12 @@
   </div>
   <div class="field"><label class="heading" for="exact">画布尺寸</label><select id="exact"><option value="exact">精确匹配比例</option><option value="one">只扩一个方向</option></select><p class="hint" id="modeHint"></p></div>
   <div class="field"><div class="bar"><label class="heading" for="frac">散焦半径</label><span id="radius" class="value"></span></div>
-  <input type="range" id="frac" min="1" max="12" step="0.5"><div class="bar range-caption"><span>保留轮廓</span><span id="radiusPx"></span><span>柔化细节</span></div></div>
+  <input type="range" id="frac" min="0.1" max="12" step="0.1"><div class="bar range-caption"><span>保留轮廓</span><span id="radiusPx"></span><span>柔化细节</span></div></div>
   <label class="tick"><input type="checkbox" id="high"><span><strong>以 16 位输出</strong> <span class="chip">渐变推荐</span><span class="hint">保留更细腻的背景渐变。关闭时跟随原图位深，16 位 PNG 仍以 16 位导出。</span></span></label>
   <details class="advanced">
    <summary>色彩、量化与内存</summary>
    <label class="field bar" for="soft"><strong>光圈柔化 σ / R</strong><span class="value" id="softVal"></span></label>
-   <input id="soft" type="range" min="0.01" max="1" step="0.01">
+   <input id="soft" type="range" min="0" max="1" step="0.01">
    <label class="setting"><input id="approx" type="checkbox"><span>允许背景近似色彩<p class="hint">默认严格。若遇到不支持的复杂 ICC 或传递函数，勾选后允许用 sRGB 曲线近似，并在队列中标明。</p></span></label>
    <label class="setting"><input id="tagSRGB" type="checkbox"><span>给无标记 PNG 写入 sRGB 标记</span></label>
    <label class="setting"><input id="dither" type="checkbox"><span>仅对 8 位背景轻微抖动<p class="hint">使用固定坐标的有序抖动。中心原片和透明度不变。</p></span></label>

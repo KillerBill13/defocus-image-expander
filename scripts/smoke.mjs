@@ -1,11 +1,13 @@
-// CI-only smoke test. The build itself has no npm dependencies.
-import { chromium } from 'playwright-core';
+// Browser integration test. The build itself has no npm dependencies.
+import { createRequire } from 'node:module';
+const { chromium }=createRequire(import.meta.url)('playwright-core');
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { image, png } from '../test/fixtures.js';
 import { readPNG } from '../src/png/decode.js';
 
-const browser=await chromium.launch({channel:'chrome',headless:true});
+const browser=await chromium.launch(process.env.CHROME_PATH
+  ? {executablePath:process.env.CHROME_PATH} : {channel:'chrome'});
 try{
   const page=await browser.newPage({acceptDownloads:true,offline:true});
   const errors=[];

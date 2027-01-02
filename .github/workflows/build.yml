@@ -1,5 +1,9 @@
 name: Build offline HTML
-on: [push, pull_request, workflow_dispatch]
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
@@ -18,12 +22,51 @@ jobs:
           cp dist/defocus.html "$RUNNER_TEMP/first.html"
           npm run build
           cmp "$RUNNER_TEMP/first.html" dist/defocus.html
+      - name: Browser test dependencies (CI only)
+        run: npm install --no-save --package-lock=false --ignore-scripts --no-audit --no-fund playwright-core@1.58.2
+      - name: Chrome offline smoke test
+        run: node scripts/smoke.mjs
       - uses: actions/upload-artifact@v7
         with:
           path: dist/defocus.html
           archive: false
           if-no-files-found: error
-      - name: Browser test dependencies (CI only)
-        run: npm install --no-save --package-lock=false --ignore-scripts --no-audit --no-fund playwright-core@1.58.2
-      - name: Chrome offline smoke test
-        run: node scripts/smoke.mjs
+
+  publish:
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pages: write
+    concurrency:
+      group: publish-pages
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: gh-pages
+      - uses: actions/download-artifact@v8
+        with:
+          name: defocus.html
+          path: ${{ runner.temp }}/site
+      - name: Publish tested HTML to GitHub Pages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" != "$GITHUB_SHA" ]; then
+            echo "Skipped an outdated build."
+            exit 0
+          fi
+          cp "$RUNNER_TEMP/site/defocus.html" index.html
+          git add index.html
+          if ! git diff --cached --quiet; then
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            git commit -m "Deploy ${GITHUB_SHA::10}"
+            git push origin HEAD:gh-pages
+          elif [ "$GITHUB_EVENT_NAME" != workflow_dispatch ]; then
+            exit 0
+          fi
+          # A push made with GITHUB_TOKEN does not itself trigger the Pages build.
+          gh api --method POST "repos/$GITHUB_REPOSITORY/pages/builds"

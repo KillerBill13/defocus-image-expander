@@ -111,3 +111,16 @@ test('直接求和与局部补偿前缀，保留亮区后的极暗样本',()=>{
     assert(Math.abs(a[y*3+x]-v)<3e-14);
   }
 });
+
+test('0.1% 半径和零柔化使用硬边圆盘，不产生无效积分',()=>{
+  for(const size of [1, 500, 901, 4000]){
+    const geo=geometry(size,size,{...base,frac:.001,soft:0});
+    const k=makeKernel(geo.R,geo.sigma);
+    assert.equal(k.g,0);
+    assert.deepEqual([...k.weights],[1]);
+    assert.equal(energy(1,0),1);
+    assert.equal(opticsStats(geo).ee80,geo.R*Math.sqrt(.8));
+    assert(Number.isFinite(k.variance));
+  }
+  for(const cfg of [{frac:.0009},{soft:-.01}])assert.throws(()=>geometry(10,10,{...base,...cfg}),/参数/);
+});

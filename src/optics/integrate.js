@@ -57,6 +57,7 @@ export function combinedCell(R,sigma,x,y,pieces=8){
 // 包围能量等于单位光圈与测量圆相交面积的比例。此处半径均以 R 为单位。
 export function energy(radius,soft){
   if(radius<=0)return 0;
+  if(soft===0)return Math.min(1,radius*radius);
   const cap=Math.min(1,radius*radius),start=Math.min(9,Math.abs(1-radius)/soft);
   const end=Math.min(9,(1+radius)/soft),cos=x=>Math.acos(Math.max(-1,Math.min(1,x)));
   const densityAt=z=>{
@@ -68,6 +69,7 @@ export function energy(radius,soft){
   return cap*(-Math.expm1(-start*start/2))+integrate(densityAt,start,end,12);
 }
 export function energyRadius(soft,f=.8){
+  if(soft===0)return Math.sqrt(f);
   let a=0,b=1+9*soft;
   for(let i=0;i<36;i++){
     const m=(a+b)*.5;
