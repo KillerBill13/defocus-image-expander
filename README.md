@@ -1,10 +1,10 @@
-# 散焦扩图 · Defocus Image Expander
+# 散焦扩图 · Defocus Canvas Extender
 
-**[打开网页版](https://killerbill13.github.io/defocus-image-expander/)** · [离线版构建记录](https://github.com/KillerBill13/defocus-image-expander/actions/workflows/build.yml)
+**[打开网页版](https://killerbill13.github.io/defocus-canvas-extender/)**
 
 给图片加上散焦背景、纯色边框或透明留白。扩图时，清晰原图始终保持原来的像素尺寸。也可以单独模糊整张图片。所有图片都在浏览器本机处理。
 
-[![360 × 450 的原图扩展为 800 × 450，左右为散焦背景](docs/example.png)](https://killerbill13.github.io/defocus-image-expander/)
+[![360 × 450 的原图扩展为 800 × 450，左右为散焦背景](docs/example.png)](https://killerbill13.github.io/defocus-canvas-extender/)
 
 ## 开始使用
 
@@ -60,7 +60,7 @@ PNG 按原始样本解码，保留半透明像素，只清零全透明像素中�
 
 ## 离线使用与开发
 
-在[构建记录](https://github.com/KillerBill13/defocus-image-expander/actions/workflows/build.yml)中打开成功的运行，下载 Artifacts 里的 `defocus.html`，即可离线打开。建议使用近期的 Chrome 或 Edge。
+在[构建记录](https://github.com/KillerBill13/defocus-canvas-extender/actions/workflows/build.yml)中打开成功的运行，下载 Artifacts 里的 `defocus.html`，即可离线打开。建议使用近期的 Chrome 或 Edge。
 
 从源码构建使用 Node.js 22.16+ 或 24，常规构建与测试无需安装 npm 依赖。
 
