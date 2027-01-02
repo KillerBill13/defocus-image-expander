@@ -1,4 +1,5 @@
-# 散焦扩图 · Defocus Canvas Extender
+> # 散焦扩图 · Defocus Canvas Extender
+> Extend the canvas without resizing the original image.
 
 **[打开网页版](https://killerbill13.github.io/defocus-canvas-extender/)**
 
