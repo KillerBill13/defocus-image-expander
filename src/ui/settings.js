@@ -1,5 +1,5 @@
 import { $ } from './dom.js';
-import { gcd, geometry } from '../geometry.js';
+import { gcd } from '../geometry.js';
 import { positionControl } from './position.js';
 
 export function settings(change){
@@ -38,13 +38,6 @@ export function settings(change){
       const [a,d]=b.dataset.size.split(',').map(Number);
       b.setAttribute('aria-pressed',String(ok&&a*h===d*w));
     }
-  }
-  function layout(w,h){
-    let g;
-    if(w&&h&&mode()!=='blur'){
-      try{g=geometry(w,h,read());}catch{/* 由预览显示尺寸错误。 */}
-    }
-    position.layout(g);
   }
   function update(){sync();change();}
   function setPair(id,n){
@@ -95,5 +88,5 @@ export function settings(change){
     position.reset();
     ratio(REFERENCE_WIDTH,REFERENCE_HEIGHT);
   }
-  return {read,valid,layout,reset};
+  return {read,valid,layout:position.layout,reset};
 }

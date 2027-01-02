@@ -68,10 +68,10 @@ function blurBackground(im,pixels,g,ctx,tile,stats,progress){
   stats.discreteVariance=kernel.variance;
   stats.integralAdjustment=kernel.correction;
   stats.grayPass=ctx.fastGray;
-  const areas=g.mode==='blur'?[[0,0,W,H]]:[
+  const areas=!g.foreground?[[0,0,W,H]]:[
     [0,0,left,H],[left+w,0,right,H],[left,0,w,top],[left,top+h,w,bottom]
   ];
-  const count=g.mode==='blur'?W*H:W*H-w*h;
+  const count=!g.foreground?W*H:W*H-w*h;
   let done=0;
   for(const [sx,sy,sw,sh] of areas){
     if(!sw||!sh)continue;
@@ -89,7 +89,7 @@ export async function render(im,c,progress=()=>{},geo=geometry(im.w,im.h,c)){
   const {w,h,W,H,blur,changed}=geo;
   check(im.data.length===w*h*4,'解码样本数量错误');
   const notes=[...(im.notes||[])],max=c.high?65535:im.max;
-  const policy=colorPlan(im,c,blur,notes,changed);
+  const policy=colorPlan(im,c,geo,notes);
   const memory=planMemory(geo,im.max,max,c,c.sourceBytes||0,!!policy.profile,!!policy.cms);
   const features=examine(im);
   const pixels=new (max===65535?Uint16Array:Uint8Array)(W*H*4);

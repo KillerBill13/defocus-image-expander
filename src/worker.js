@@ -10,11 +10,12 @@ self.onmessage=async ({data:m})=>{
   try{
     if(m.preview){
       const g=geometry(m.W,m.H,m.cfg);
-      const thumb=thumbnail(g);
+      // 预览只计算一次完整底图，页面可在其上移动原片。正式导出仅渲染露出的部分。
+      const thumb={...thumbnail(g),foreground:false};
       const c={...m.cfg,high:false,dither:false,
         approx:false,tagSRGB:false,memory:128,reserved:0};
       const im=await render({data:m.data,w:thumb.w,h:thumb.h,max:255,color:[]},c,undefined,thumb);
-      self.postMessage({id,preview:true,data:im.data,w:im.w,h:im.h,g},[im.data.buffer]);
+      self.postMessage({id,preview:true,data:im.data,w:im.w,h:im.h},[im.data.buffer]);
       return;
     }
     checkInput(m.file.size,m.cfg);

@@ -11,6 +11,8 @@ const browser=await chromium.launch(process.env.CHROME_PATH
 try{
   const page=await browser.newPage({acceptDownloads:true,offline:true});
   const errors=[];
+  let workers=0;
+  page.on('worker',()=>workers++);
   const el=id=>page.locator('#'+id);
   const click=id=>el(id).click();
   const value=id=>el(id).inputValue();
@@ -68,6 +70,7 @@ try{
   await el('sizeValue').fill('50');
   await preview('96 × 54');
   const pad=el('pad');
+  const beforeMove=workers;
   await pad.click({position:{x:90,y:8}});
   assert.equal(await value('offsetX'),'33');
   assert.equal(await value('offsetY'),'-14');
@@ -81,6 +84,10 @@ try{
   await click('center');
   assert.equal(await value('offsetY'),'0');
   await el('offsetX').fill('5');
+  await preview('96 × 54');
+  assert.equal(workers,beforeMove,'平移应复用已完成的背景');
+  const pixel=await el('art').evaluate(canvas=>Array.from(canvas.getContext('2d').getImageData(38,14,1,1).data));
+  assert.deepEqual(pixel,Array.from(im.data.slice(4,8)));
   const fill=readPNG(await download());
   assert.deepEqual([fill.w,fill.h],[96,54]);
   assert.deepEqual([...fill.data.slice(0,4)],[18,58,188,255]);
@@ -107,5 +114,13 @@ try{
     assert(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth));
     await click('reset');
   }
+  await click('clear');
+  await page.setViewportSize({width:390,height:844});
+  await page.locator('#rw').fill('0');
+  await click('blurOnly');
+  await preview('900 × 1125');
+  assert(await disabled('rw'));
+  await click('reset');
+  await preview('2000 × 1125');
   assert.deepEqual(errors,[]);
 }finally{await browser.close();}

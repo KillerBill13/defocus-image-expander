@@ -5,7 +5,7 @@ import { srgb, standard, channelTables } from './transfer.js';
 import { openCMS } from './cms.js';
 
 const srgbXY=[31270,32900,64000,33000,30000,60000,15000,6000];
-export function colorPlan(im,c,changed,notes,edited=changed){
+export function colorPlan(im,c,{blur,changed},notes){
   const m=Object.fromEntries(im.color),out=[];
   const narrow=m.cICP?.[3]===0;
   let profile;
@@ -21,22 +21,22 @@ export function colorPlan(im,c,changed,notes,edited=changed){
   for(const [t,v] of im.color){
     if(t==='sRGB'&&m.iCCP)continue;
     if((t==='cHRM'||t==='gAMA')&&mismatch)continue;
-    if(t==='cLLI'&&edited){notes.push('扩图后移除旧 cLLI 亮度统计');continue;}
+    if(t==='cLLI'&&changed){notes.push('移除旧 cLLI 亮度统计');continue;}
     if(t==='mDCV'&&(!m.cICP||![16,18].includes(m.cICP[1])||dv(v).getUint32(16)<dv(v).getUint32(20)))continue;
     out.push([t,v]);
   }
   let name,fn=srgb,curves=null,cms=null,level='A';
   if(!m.cICP&&!m.iCCP&&!m.sRGB&&!m.gAMA){
     if(m.cHRM&&!srgbXY.every((n,i)=>dv(m.cHRM).getUint32(4*i)===n)){
-      if(changed&&!c.approx)throw new Error('仅有非 sRGB 原色，缺少传递曲线。可显式允许近似。');
-      if(changed)level='C';
+      if(blur&&!c.approx)throw new Error('仅有非 sRGB 原色，缺少传递曲线。可显式允许近似。');
+      if(blur)level='C';
     }
     if(c.tagSRGB&&level!=='C'&&(!m.cHRM||srgbXY.every((n,i)=>dv(m.cHRM).getUint32(4*i)===n))){
       out.push(['sRGB',Uint8Array.of(0)]);notes.push('无传递标记，已按 sRGB 写入标记');
-    }else notes.push(changed?'无传递标记，假定 sRGB，不新增标记':'未新增色彩标记');
+    }else notes.push(blur?'无传递标记，假定 sRGB，不新增标记':'未新增色彩标记');
     name='sRGB 假设';
   }
-  if(!changed)return {narrow,profile,color:out,name:'原样本直通',level:'直通'};
+  if(!blur)return {narrow,profile,color:out,name:'原样本直通',level:'直通'};
   try{
     if(m.cICP)[name,fn]=standard(m.cICP[1]);
     else if(profile){

@@ -60,7 +60,7 @@ export function geometry(w,h,c){
   const changed=whole||W!==w||H!==h;
   const scale=solid?1:Math.max(W/w,H/h);
   const R=solid?0:c.frac*Math.min(W,H);
-  return {...rect,p,q,mode,changed,blur:!solid&&changed,scale,R,sigma:solid?0:R*c.soft};
+  return {...rect,p,q,mode,foreground:!whole,changed,blur:!solid&&changed,scale,R,sigma:solid?0:R*c.soft};
 }
 
 // 屏幕预览把整幅构图等比映射到显示像素。导出路径从不使用此函数。

@@ -2,10 +2,32 @@ import { $, dimensionsText, makeWorker } from './dom.js';
 import { makeSample } from './sample.js';
 import { geometry, thumbnail } from '../geometry.js';
 
+function sourcePixels(img,w,h){
+  const small=document.createElement('canvas');
+  small.width=w;small.height=h;
+  const ctx=small.getContext('2d',{willReadFrequently:true});
+  ctx.imageSmoothingQuality='high';
+  ctx.drawImage(img,0,0,w,h);
+  return ctx.getImageData(0,0,w,h);
+}
+function dimensions(g,background){
+  $('srcDim').textContent=dimensionsText(g.w,g.h);
+  $('viewLabel').textContent=background?'背景':'输出';
+  $('outDim').textContent=dimensionsText(g.W,g.H);
+  $('radiusPx').textContent=g.blur?'半径 '+Number(g.R.toFixed(2))+' px':'';
+  $('viewInfo').textContent=background?'原图比例':g.mode==='blur'?'全图散焦':
+    !g.changed?'尺寸不变':g.mode==='fill'?'简易扩展':'背景 '+Number(g.scale.toFixed(2))+'×';
+}
+
+// 背景不随位置变化。缓存仅属于当前文件，最多保存一组缩略图。
+function layerKey(g,c){
+  return [g.mode,g.W,g.H,g.R,g.sigma,g.mode==='fill'?c.fill:''].join('/');
+}
 export function createPreview(settings){
   const sample=makeSample(),art=$('art'),finished=$('finished'),stage=$('stage');
   let current=null,busy=false,wantBackground=false,revision=0,timer,worker;
-  let source=null,loaded=null;
+  let source=sample,loading=null,cache=null;
+
   function fit(){
     const item=finished.hidden?art:finished;
     const w=item.naturalWidth||item.width,h=item.naturalHeight||item.height;
@@ -17,7 +39,9 @@ export function createPreview(settings){
   new ResizeObserver(fit).observe(stage);
   finished.onload=fit;
   function cancel(){
-    revision++;clearTimeout(timer);worker?.terminate();worker=null;
+    revision++;
+    clearTimeout(timer);
+    worker?.terminate();worker=null;
     stage.setAttribute('aria-busy','false');
   }
   function fail(text){
@@ -26,36 +50,21 @@ export function createPreview(settings){
     $('outDim').textContent='—';$('viewInfo').textContent=$('radiusPx').textContent='';
     stage.setAttribute('aria-busy','false');
   }
-  function dimensions(g,background){
-    $('srcDim').textContent=dimensionsText(g.w,g.h);
-    $('viewLabel').textContent=background?'背景':'输出';
-    $('outDim').textContent=dimensionsText(g.W,g.H);
-    $('radiusPx').textContent=g.blur?'半径 '+Number(g.R.toFixed(2))+' px':'';
-    $('viewInfo').textContent=background?'原图比例':g.mode==='blur'?'全图散焦':
-      !g.changed?'尺寸不变':g.mode==='fill'?'简易扩展':'背景 '+Number(g.scale.toFixed(2))+'×';
+  function paint(t){
+    const {layer,original}=cache;
+    const resize=art.hidden||art.width!==t.W||art.height!==t.H;
+    finished.hidden=true;art.hidden=false;
+    if(resize){art.width=t.W;art.height=t.H;}
+    const ctx=art.getContext('2d');
+    ctx.putImageData(layer,0,0);
+    // putImageData 替换矩形内所有通道，透明处也与导出一致。
+    if(t.foreground)ctx.putImageData(original,t.left,t.top);
+    if(resize||!art.style.width)fit();
+    stage.setAttribute('aria-busy','false');
   }
-  function showResult(result){
-    dimensions(result.geo,false);
-    finished.src=result.url;finished.hidden=false;art.hidden=true;
-    if(finished.complete)fit();
-  }
-  async function draw(id,c,background){
-    const img=source||sample;
+  function compute(id,g,t,c,key){
     try{
-      if(loaded)await loaded;
-      if(id!==revision)return;
-      const W=img.naturalWidth||img.width,H=img.naturalHeight||img.height;
-      settings.layout(W,H);
-      $('srcDim').textContent=dimensionsText(W,H);
-      if(!background&&!settings.valid())return fail('请检查设置中的数值');
-      const g=geometry(W,H,c);
-      dimensions(g,background);
-      const {w,h}=thumbnail(g);
-      const small=document.createElement('canvas');
-      small.width=w;small.height=h;
-      const ctx=small.getContext('2d',{willReadFrequently:true});
-      ctx.imageSmoothingQuality='high';ctx.drawImage(img,0,0,w,h);
-      const data=ctx.getImageData(0,0,w,h).data;
+      const original=sourcePixels(source,t.w,t.h);
       const job=worker=makeWorker();
       job.onerror=e=>{job.terminate();if(id===revision)fail(e.message||'无法加载预览');};
       job.onmessage=({data:m})=>{
@@ -63,46 +72,66 @@ export function createPreview(settings){
         if(id!==revision)return;
         worker=null;
         if(m.error)return fail(m.error);
-        finished.hidden=true;art.hidden=false;art.width=m.w;art.height=m.h;
-        art.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(m.data.buffer),m.w,m.h),0,0);
-        fit();stage.setAttribute('aria-busy','false');
+        const layer=new ImageData(new Uint8ClampedArray(m.data.buffer),m.w,m.h);
+        cache={key,original,layer};
+        paint(t);
       };
-      job.postMessage({preview:true,id,W,H,data,cfg:c},[data.buffer]);
+      job.postMessage({preview:true,id,W:g.w,H:g.h,data:original.data,cfg:c});
+    }catch(e){fail(e.message);}
+  }
+  async function draw(id,c,background){
+    try{
+      if(loading)await loading;
+      if(id!==revision)return;
+      const w=source.naturalWidth||source.width,h=source.naturalHeight||source.height;
+      $('srcDim').textContent=dimensionsText(w,h);
+      let layout;
+      // 即使扩图参数还未填完，单独的背景预览也能使用原始宽高。
+      try{layout=geometry(w,h,c);}catch(error){if(!background)throw error;}
+      settings.layout(layout);
+      if(!background&&!settings.valid())return fail('请检查设置中的数值');
+      if(background)c.mode='blur';
+      const g=background?geometry(w,h,c):layout;
+      dimensions(g,background);
+      const t=thumbnail(g),key=layerKey(g,c);
+      if(cache?.key===key)return paint(t);
+      stage.setAttribute('aria-busy','true');
+      timer=setTimeout(()=>compute(id,g,t,c,key),65);
     }catch(e){
-      if(id===revision)fail(img===source&&!img.naturalWidth?'无法预览这张图片':e.message);
+      if(id===revision){
+        settings.layout(null);
+        fail(current&&!source.naturalWidth?'无法预览这张图片':e.message);
+      }
     }
   }
   function refresh(item=current,running=busy){
     cancel();
     busy=running;
     if(item!==current){
-      current=item;source=loaded=null;
-      $('srcDim').textContent='—';settings.layout(null,null);
-      if(item){
-        source=new Image();source.src=item.url;
-        loaded=source.decode();
-        loaded.catch(()=>{}); // 即使迅速切换文件，也由对应的 draw 处理解码异常。
-      }
+      current=item;cache=null;
+      $('srcDim').textContent='—';settings.layout(null);
+      source=item?new Image():sample;
+      if(item)source.src=item.url;
+      loading=item?source.decode():null;
+      loading?.catch(()=>{}); // 解码异常由对应的 draw 处理。
     }
     const c=settings.read();
     if(c.mode!=='expand'||busy)wantBackground=false;
     const background=wantBackground||c.mode==='blur';
-    const ready=item?.result&&(!background||c.mode==='blur');
     $('background').disabled=busy||c.mode==='fill';
     $('result').disabled=busy||c.mode==='blur';
     $('background').setAttribute('aria-pressed',String(background));
     $('result').setAttribute('aria-pressed',String(!background));
     $('previewError').hidden=true;
+    const ready=item?.result&&(!background||c.mode==='blur');
     $('badge').hidden=!!item&&!ready;
     $('badge').textContent=ready?'已完成':'示例';
-    const img=source||sample;
-    settings.layout(img.naturalWidth||img.width,img.naturalHeight||img.height);
-    if(ready)return showResult(item.result);
-    if(busy)return;
-    if(background)c.mode='blur';
-    stage.setAttribute('aria-busy','true');
-    const id=revision;
-    timer=setTimeout(()=>draw(id,c,background),65);
+    if(ready){
+      settings.layout(item.result.geo);
+      dimensions(item.result.geo,false);
+      finished.src=item.result.url;finished.hidden=false;art.hidden=true;
+      if(finished.complete)fit();
+    }else if(!busy)draw(revision,c,background);
   }
   $('background').onclick=()=>{wantBackground=true;refresh();};
   $('result').onclick=()=>{wantBackground=false;refresh();};

@@ -63,3 +63,25 @@ test('UTF-8 ZIP 目录、文件名与 PNG 字节保持一致',async()=>{
   assert.equal(result.readUInt32LE(result.length-22),0x06054b50);
   assert.equal(result.readUInt32LE(result.length-6),i);
 });
+
+test('预览底图可在多处复用，重叠前景后与同尺寸导出逐像素一致',async()=>{
+  const events=[],self={postMessage:m=>events.push(m)};
+  const ctx=createContext({self,Blob,console,Uint8Array,Uint16Array,Float64Array,Uint32Array,Int32Array,DataView});
+  new Script(scripts[1]).runInContext(ctx);
+  const im=image(35,29,255,i=>[i%201,i%29,i%177,i%3?255:128]);
+  for(const mode of ['expand','fill','blur']){
+    const cfg={...base,mode,size:75,fill:'transparent'};
+    await self.onmessage({data:{id:1,preview:true,W:im.w,H:im.h,data:im.data.slice(),cfg}});
+    const layer=events.at(-1);
+    assert(!layer.error,layer.error);
+    for(const [x,y] of [[-1,1],[0,0],[.67,-1]]){
+      await self.onmessage({data:{id:2,file:new Blob([png(im)]),cfg:{...cfg,x,y}}});
+      const {geo:g,png:bytes}=events.at(-1).result;
+      const composed=layer.data.slice();
+      if(mode!=='blur'){
+        for(let j=0;j<im.h;j++)composed.set(im.data.subarray(4*j*im.w,4*(j+1)*im.w),4*((g.top+j)*g.W+g.left));
+      }
+      assert.deepEqual(composed,readPNG(bytes).data);
+    }
+  }
+});

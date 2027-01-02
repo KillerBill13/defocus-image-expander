@@ -3,7 +3,7 @@ import { check } from './binary.js';
 
 // 平移只改变目标行的起点，与位置无关的位深转换也绕过色调往返。
 export function placeForeground(im,out,g,{max,narrow}){
-  if(g.mode==='blur')return;
+  if(!g.foreground)return;
   for(let y=0;y<im.h;y++){
     const from=y*im.w*4,to=((g.top+y)*g.W+g.left)*4;
     if(im.max===max)out.set(im.data.subarray(from,from+im.w*4),to);
