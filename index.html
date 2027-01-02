@@ -115,7 +115,7 @@ input[type=range]{width:100%;min-width:0;margin:0;height:28px}
 #hex{flex:1;letter-spacing:.04em}
 #positionGroup{padding-top:9px}
 .placement{gap:19px;margin-top:7px}
-#pad{position:relative;border:1px solid #a9cbbd;width:98px;height:92px;border-radius:10px;cursor:crosshair;touch-action:none;user-select:none;flex:none;background:#f2f8f5}
+#pad{position:relative;border:1px solid #a9cbbd;width:98px;height:98px;border-radius:10px;cursor:crosshair;touch-action:none;user-select:none;flex:none;background:#f2f8f5}
 #pad:disabled{cursor:default}
 .field-grid{position:absolute;inset:10px;pointer-events:none}
 #pad::before,#pad::after{content:"";position:absolute;background:#a9cbbd}
@@ -143,7 +143,7 @@ input[type=range]{width:100%;min-width:0;margin:0;height:28px}
 
 /* 图片队列、拖放和帮助 */
 .queue{padding:17px 19px 18px}
-.drop{border:1.5px dashed #aec6bc;background:#f7faf8;border-radius:11px;padding:17px 20px;margin-top:12px;gap:14px}
+.drop{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;border:1.5px dashed #aec6bc;background:#f7faf8;border-radius:11px;padding:17px 20px;margin-top:12px;gap:14px}
 .drop strong{font-size:14px;font-weight:600}
 .drop .hint{margin-top:2px}
 .inbox{width:38px;height:38px;color:var(--green);background:#e6f1eb;border-radius:10px;display:grid;place-items:center;flex:none}
@@ -152,7 +152,7 @@ input[type=range]{width:100%;min-width:0;margin:0;height:28px}
 .outline:hover:not(:disabled){border-color:var(--green);color:var(--green)}
 #pick{background:var(--green);color:white;border-color:var(--green)}
 #pick:hover:not(:disabled){background:var(--dark)}
-#list{display:grid;max-height:240px;overflow-y:auto;gap:6px;margin-top:12px}
+#list{display:grid;grid-template-columns:minmax(0,1fr);max-height:240px;overflow-y:auto;gap:6px;margin-top:12px}
 #list:empty{margin:0}
 .item{border:1px solid transparent;border-radius:10px;padding:8px 9px;display:flex;gap:9px;align-items:center;min-width:0}
 .item.active{border-color:#c0dbcf;background:#f5faf7}
@@ -217,11 +217,13 @@ dialog p{color:#51605b;line-height:1.8;font-size:13px}
  .row{gap:8px}
  .top .brand{gap:9px}
  .tune{gap:9px}
+ .offsets .num{min-width:0}
  .placement{gap:15px}
 }
 @media(max-width:370px){
  .dim .row{font-size:11px}
  .fills label{gap:3px;font-size:12px}
+ .fills i{height:12px;width:12px}
  .placement{gap:10px}
  #pad{width:86px;height:86px}
  .tune{gap:6px}
@@ -283,7 +285,7 @@ dialog p{color:#51605b;line-height:1.8;font-size:13px}
     <label><input type="radio" name="fill" value="#ffffff" checked><i class="white"></i>白色</label>
     <label><input type="radio" name="fill" value="#000000"><i class="black"></i>黑色</label>
     <label><input type="radio" name="fill" value="transparent"><i class="checkers"></i>透明</label>
-    <label><input type="radio" name="fill" value="custom"><i id="swatch"></i>自定</label>
+    <label><input type="radio" name="fill" value="custom"><i id="swatch"></i>自定义</label>
    </div>
    <div class="custom" id="customFill" hidden>
     <input type="color" id="color" value="#487e71" aria-label="选择颜色">
@@ -459,7 +461,7 @@ function geometry(w,h,c){
   const changed=whole||W!==w||H!==h;
   const scale=solid?1:Math.max(W/w,H/h);
   const R=solid?0:c.frac*Math.min(W,H);
-  return {...rect,p,q,mode,changed,blur:!solid&&changed,scale,R,sigma:solid?0:R*c.soft};
+  return {...rect,p,q,mode,foreground:!whole,changed,blur:!solid&&changed,scale,R,sigma:solid?0:R*c.soft};
 }
 
 // 屏幕预览把整幅构图等比映射到显示像素。导出路径从不使用此函数。
@@ -812,7 +814,7 @@ const { check }=__unit0;
 
 // 平移只改变目标行的起点，与位置无关的位深转换也绕过色调往返。
 function placeForeground(im,out,g,{max,narrow}){
-  if(g.mode==='blur')return;
+  if(!g.foreground)return;
   for(let y=0;y<im.h;y++){
     const from=y*im.w*4,to=((g.top+y)*g.W+g.left)*4;
     if(im.max===max)out.set(im.data.subarray(from,from+im.w*4),to);
@@ -7317,7 +7319,7 @@ const { srgb, standard, channelTables }=__unit5;
 const { openCMS }=__unit10;
 
 const srgbXY=[31270,32900,64000,33000,30000,60000,15000,6000];
-function colorPlan(im,c,changed,notes,edited=changed){
+function colorPlan(im,c,{blur,changed},notes){
   const m=Object.fromEntries(im.color),out=[];
   const narrow=m.cICP?.[3]===0;
   let profile;
@@ -7333,22 +7335,22 @@ function colorPlan(im,c,changed,notes,edited=changed){
   for(const [t,v] of im.color){
     if(t==='sRGB'&&m.iCCP)continue;
     if((t==='cHRM'||t==='gAMA')&&mismatch)continue;
-    if(t==='cLLI'&&edited){notes.push('扩图后移除旧 cLLI 亮度统计');continue;}
+    if(t==='cLLI'&&changed){notes.push('移除旧 cLLI 亮度统计');continue;}
     if(t==='mDCV'&&(!m.cICP||![16,18].includes(m.cICP[1])||dv(v).getUint32(16)<dv(v).getUint32(20)))continue;
     out.push([t,v]);
   }
   let name,fn=srgb,curves=null,cms=null,level='A';
   if(!m.cICP&&!m.iCCP&&!m.sRGB&&!m.gAMA){
     if(m.cHRM&&!srgbXY.every((n,i)=>dv(m.cHRM).getUint32(4*i)===n)){
-      if(changed&&!c.approx)throw new Error('仅有非 sRGB 原色，缺少传递曲线。可显式允许近似。');
-      if(changed)level='C';
+      if(blur&&!c.approx)throw new Error('仅有非 sRGB 原色，缺少传递曲线。可显式允许近似。');
+      if(blur)level='C';
     }
     if(c.tagSRGB&&level!=='C'&&(!m.cHRM||srgbXY.every((n,i)=>dv(m.cHRM).getUint32(4*i)===n))){
       out.push(['sRGB',Uint8Array.of(0)]);notes.push('无传递标记，已按 sRGB 写入标记');
-    }else notes.push(changed?'无传递标记，假定 sRGB，不新增标记':'未新增色彩标记');
+    }else notes.push(blur?'无传递标记，假定 sRGB，不新增标记':'未新增色彩标记');
     name='sRGB 假设';
   }
-  if(!changed)return {narrow,profile,color:out,name:'原样本直通',level:'直通'};
+  if(!blur)return {narrow,profile,color:out,name:'原样本直通',level:'直通'};
   try{
     if(m.cICP)[name,fn]=standard(m.cICP[1]);
     else if(profile){
@@ -7565,10 +7567,10 @@ function blurBackground(im,pixels,g,ctx,tile,stats,progress){
   stats.discreteVariance=kernel.variance;
   stats.integralAdjustment=kernel.correction;
   stats.grayPass=ctx.fastGray;
-  const areas=g.mode==='blur'?[[0,0,W,H]]:[
+  const areas=!g.foreground?[[0,0,W,H]]:[
     [0,0,left,H],[left+w,0,right,H],[left,0,w,top],[left,top+h,w,bottom]
   ];
-  const count=g.mode==='blur'?W*H:W*H-w*h;
+  const count=!g.foreground?W*H:W*H-w*h;
   let done=0;
   for(const [sx,sy,sw,sh] of areas){
     if(!sw||!sh)continue;
@@ -7586,7 +7588,7 @@ async function render(im,c,progress=()=>{},geo=geometry(im.w,im.h,c)){
   const {w,h,W,H,blur,changed}=geo;
   check(im.data.length===w*h*4,'解码样本数量错误');
   const notes=[...(im.notes||[])],max=c.high?65535:im.max;
-  const policy=colorPlan(im,c,blur,notes,changed);
+  const policy=colorPlan(im,c,geo,notes);
   const memory=planMemory(geo,im.max,max,c,c.sourceBytes||0,!!policy.profile,!!policy.cms);
   const features=examine(im);
   const pixels=new (max===65535?Uint16Array:Uint8Array)(W*H*4);
@@ -8150,11 +8152,12 @@ self.onmessage=async ({data:m})=>{
   try{
     if(m.preview){
       const g=geometry(m.W,m.H,m.cfg);
-      const thumb=thumbnail(g);
+      // 预览只计算一次完整底图，页面可在其上移动原片。正式导出仅渲染露出的部分。
+      const thumb={...thumbnail(g),foreground:false};
       const c={...m.cfg,high:false,dither:false,
         approx:false,tagSRGB:false,memory:128,reserved:0};
       const im=await render({data:m.data,w:thumb.w,h:thumb.h,max:255,color:[]},c,undefined,thumb);
-      self.postMessage({id,preview:true,data:im.data,w:im.w,h:im.h,g},[im.data.buffer]);
+      self.postMessage({id,preview:true,data:im.data,w:im.w,h:im.h},[im.data.buffer]);
       return;
     }
     checkInput(m.file.size,m.cfg);
@@ -8381,7 +8384,7 @@ function geometry(w,h,c){
   const changed=whole||W!==w||H!==h;
   const scale=solid?1:Math.max(W/w,H/h);
   const R=solid?0:c.frac*Math.min(W,H);
-  return {...rect,p,q,mode,changed,blur:!solid&&changed,scale,R,sigma:solid?0:R*c.soft};
+  return {...rect,p,q,mode,foreground:!whole,changed,blur:!solid&&changed,scale,R,sigma:solid?0:R*c.soft};
 }
 
 // 屏幕预览把整幅构图等比映射到显示像素。导出路径从不使用此函数。
@@ -8489,7 +8492,7 @@ return {positionControl};
 // src/ui/settings.js
 const __unit6=(()=>{
 const { $ }=__unit0;
-const { gcd, geometry }=__unit4;
+const { gcd }=__unit4;
 const { positionControl }=__unit5;
 
 function settings(change){
@@ -8528,13 +8531,6 @@ function settings(change){
       const [a,d]=b.dataset.size.split(',').map(Number);
       b.setAttribute('aria-pressed',String(ok&&a*h===d*w));
     }
-  }
-  function layout(w,h){
-    let g;
-    if(w&&h&&mode()!=='blur'){
-      try{g=geometry(w,h,read());}catch{/* 由预览显示尺寸错误。 */}
-    }
-    position.layout(g);
   }
   function update(){sync();change();}
   function setPair(id,n){
@@ -8585,7 +8581,7 @@ function settings(change){
     position.reset();
     ratio(REFERENCE_WIDTH,REFERENCE_HEIGHT);
   }
-  return {read,valid,layout,reset};
+  return {read,valid,layout:position.layout,reset};
 }
 
 return {settings};
@@ -8664,10 +8660,32 @@ const { $, dimensionsText, makeWorker }=__unit0;
 const { makeSample }=__unit7;
 const { geometry, thumbnail }=__unit4;
 
+function sourcePixels(img,w,h){
+  const small=document.createElement('canvas');
+  small.width=w;small.height=h;
+  const ctx=small.getContext('2d',{willReadFrequently:true});
+  ctx.imageSmoothingQuality='high';
+  ctx.drawImage(img,0,0,w,h);
+  return ctx.getImageData(0,0,w,h);
+}
+function dimensions(g,background){
+  $('srcDim').textContent=dimensionsText(g.w,g.h);
+  $('viewLabel').textContent=background?'背景':'输出';
+  $('outDim').textContent=dimensionsText(g.W,g.H);
+  $('radiusPx').textContent=g.blur?'半径 '+Number(g.R.toFixed(2))+' px':'';
+  $('viewInfo').textContent=background?'原图比例':g.mode==='blur'?'全图散焦':
+    !g.changed?'尺寸不变':g.mode==='fill'?'简易扩展':'背景 '+Number(g.scale.toFixed(2))+'×';
+}
+
+// 背景不随位置变化。缓存仅属于当前文件，最多保存一组缩略图。
+function layerKey(g,c){
+  return [g.mode,g.W,g.H,g.R,g.sigma,g.mode==='fill'?c.fill:''].join('/');
+}
 function createPreview(settings){
   const sample=makeSample(),art=$('art'),finished=$('finished'),stage=$('stage');
   let current=null,busy=false,wantBackground=false,revision=0,timer,worker;
-  let source=null,loaded=null;
+  let source=sample,loading=null,cache=null;
+
   function fit(){
     const item=finished.hidden?art:finished;
     const w=item.naturalWidth||item.width,h=item.naturalHeight||item.height;
@@ -8679,7 +8697,9 @@ function createPreview(settings){
   new ResizeObserver(fit).observe(stage);
   finished.onload=fit;
   function cancel(){
-    revision++;clearTimeout(timer);worker?.terminate();worker=null;
+    revision++;
+    clearTimeout(timer);
+    worker?.terminate();worker=null;
     stage.setAttribute('aria-busy','false');
   }
   function fail(text){
@@ -8688,36 +8708,21 @@ function createPreview(settings){
     $('outDim').textContent='—';$('viewInfo').textContent=$('radiusPx').textContent='';
     stage.setAttribute('aria-busy','false');
   }
-  function dimensions(g,background){
-    $('srcDim').textContent=dimensionsText(g.w,g.h);
-    $('viewLabel').textContent=background?'背景':'输出';
-    $('outDim').textContent=dimensionsText(g.W,g.H);
-    $('radiusPx').textContent=g.blur?'半径 '+Number(g.R.toFixed(2))+' px':'';
-    $('viewInfo').textContent=background?'原图比例':g.mode==='blur'?'全图散焦':
-      !g.changed?'尺寸不变':g.mode==='fill'?'简易扩展':'背景 '+Number(g.scale.toFixed(2))+'×';
+  function paint(t){
+    const {layer,original}=cache;
+    const resize=art.hidden||art.width!==t.W||art.height!==t.H;
+    finished.hidden=true;art.hidden=false;
+    if(resize){art.width=t.W;art.height=t.H;}
+    const ctx=art.getContext('2d');
+    ctx.putImageData(layer,0,0);
+    // putImageData 替换矩形内所有通道，透明处也与导出一致。
+    if(t.foreground)ctx.putImageData(original,t.left,t.top);
+    if(resize||!art.style.width)fit();
+    stage.setAttribute('aria-busy','false');
   }
-  function showResult(result){
-    dimensions(result.geo,false);
-    finished.src=result.url;finished.hidden=false;art.hidden=true;
-    if(finished.complete)fit();
-  }
-  async function draw(id,c,background){
-    const img=source||sample;
+  function compute(id,g,t,c,key){
     try{
-      if(loaded)await loaded;
-      if(id!==revision)return;
-      const W=img.naturalWidth||img.width,H=img.naturalHeight||img.height;
-      settings.layout(W,H);
-      $('srcDim').textContent=dimensionsText(W,H);
-      if(!background&&!settings.valid())return fail('请检查设置中的数值');
-      const g=geometry(W,H,c);
-      dimensions(g,background);
-      const {w,h}=thumbnail(g);
-      const small=document.createElement('canvas');
-      small.width=w;small.height=h;
-      const ctx=small.getContext('2d',{willReadFrequently:true});
-      ctx.imageSmoothingQuality='high';ctx.drawImage(img,0,0,w,h);
-      const data=ctx.getImageData(0,0,w,h).data;
+      const original=sourcePixels(source,t.w,t.h);
       const job=worker=makeWorker();
       job.onerror=e=>{job.terminate();if(id===revision)fail(e.message||'无法加载预览');};
       job.onmessage=({data:m})=>{
@@ -8725,46 +8730,66 @@ function createPreview(settings){
         if(id!==revision)return;
         worker=null;
         if(m.error)return fail(m.error);
-        finished.hidden=true;art.hidden=false;art.width=m.w;art.height=m.h;
-        art.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(m.data.buffer),m.w,m.h),0,0);
-        fit();stage.setAttribute('aria-busy','false');
+        const layer=new ImageData(new Uint8ClampedArray(m.data.buffer),m.w,m.h);
+        cache={key,original,layer};
+        paint(t);
       };
-      job.postMessage({preview:true,id,W,H,data,cfg:c},[data.buffer]);
+      job.postMessage({preview:true,id,W:g.w,H:g.h,data:original.data,cfg:c});
+    }catch(e){fail(e.message);}
+  }
+  async function draw(id,c,background){
+    try{
+      if(loading)await loading;
+      if(id!==revision)return;
+      const w=source.naturalWidth||source.width,h=source.naturalHeight||source.height;
+      $('srcDim').textContent=dimensionsText(w,h);
+      let layout;
+      // 即使扩图参数还未填完，单独的背景预览也能使用原始宽高。
+      try{layout=geometry(w,h,c);}catch(error){if(!background)throw error;}
+      settings.layout(layout);
+      if(!background&&!settings.valid())return fail('请检查设置中的数值');
+      if(background)c.mode='blur';
+      const g=background?geometry(w,h,c):layout;
+      dimensions(g,background);
+      const t=thumbnail(g),key=layerKey(g,c);
+      if(cache?.key===key)return paint(t);
+      stage.setAttribute('aria-busy','true');
+      timer=setTimeout(()=>compute(id,g,t,c,key),65);
     }catch(e){
-      if(id===revision)fail(img===source&&!img.naturalWidth?'无法预览这张图片':e.message);
+      if(id===revision){
+        settings.layout(null);
+        fail(current&&!source.naturalWidth?'无法预览这张图片':e.message);
+      }
     }
   }
   function refresh(item=current,running=busy){
     cancel();
     busy=running;
     if(item!==current){
-      current=item;source=loaded=null;
-      $('srcDim').textContent='—';settings.layout(null,null);
-      if(item){
-        source=new Image();source.src=item.url;
-        loaded=source.decode();
-        loaded.catch(()=>{}); // 即使迅速切换文件，也由对应的 draw 处理解码异常。
-      }
+      current=item;cache=null;
+      $('srcDim').textContent='—';settings.layout(null);
+      source=item?new Image():sample;
+      if(item)source.src=item.url;
+      loading=item?source.decode():null;
+      loading?.catch(()=>{}); // 解码异常由对应的 draw 处理。
     }
     const c=settings.read();
     if(c.mode!=='expand'||busy)wantBackground=false;
     const background=wantBackground||c.mode==='blur';
-    const ready=item?.result&&(!background||c.mode==='blur');
     $('background').disabled=busy||c.mode==='fill';
     $('result').disabled=busy||c.mode==='blur';
     $('background').setAttribute('aria-pressed',String(background));
     $('result').setAttribute('aria-pressed',String(!background));
     $('previewError').hidden=true;
+    const ready=item?.result&&(!background||c.mode==='blur');
     $('badge').hidden=!!item&&!ready;
     $('badge').textContent=ready?'已完成':'示例';
-    const img=source||sample;
-    settings.layout(img.naturalWidth||img.width,img.naturalHeight||img.height);
-    if(ready)return showResult(item.result);
-    if(busy)return;
-    if(background)c.mode='blur';
-    stage.setAttribute('aria-busy','true');
-    const id=revision;
-    timer=setTimeout(()=>draw(id,c,background),65);
+    if(ready){
+      settings.layout(item.result.geo);
+      dimensions(item.result.geo,false);
+      finished.src=item.result.url;finished.hidden=false;art.hidden=true;
+      if(finished.complete)fit();
+    }else if(!busy)draw(revision,c,background);
   }
   $('background').onclick=()=>{wantBackground=true;refresh();};
   $('result').onclick=()=>{wantBackground=false;refresh();};
