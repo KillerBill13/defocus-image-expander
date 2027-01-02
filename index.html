@@ -183,29 +183,84 @@ return {sig,ascii,dv,be32,join,check,crc,chunk,paeth};
 // src/geometry.js
 const __unit1=(()=>{
 const { check }=__unit0;
+
 function gcd(a,b){while(b){const m=a%b;a=b;b=m;}return a;}
-function dimensions(w,h) {
+function dimensions(w,h){
   check(Number.isSafeInteger(w)&&Number.isSafeInteger(h)&&w>0&&h>0,'尺寸无效');
   check(w*h<=120000000 && w<=250000 && h<=250000,
-    '图像或扩展画布过大。请检查参考比例，或改用只扩一边的模式。');
-}
-function geometry(w,h,c) {
-  dimensions(w,h);
-  const a=c.rw,b=c.rh;
-  check([a,b].every(v=>Number.isSafeInteger(v)&&v>0&&v<=1000000),'请填写 1 至 1000000 的整数比例');
-  check(c.frac>=0.001&&c.frac<=0.25&&c.soft>=0&&c.soft<=1,'散焦参数超出范围');
-  const d=gcd(a,b), p=a/d,q=b/d;
-  const k=Math.max(Math.ceil(w/p),Math.ceil(h/q));
-  const W=c.exact?k*p:Math.max(w,Math.round(h*p/q));
-  const H=c.exact?k*q:Math.max(h,Math.round(w*q/p));
-  dimensions(W,H);
-  const left=Math.floor((W-w)/2),top=Math.floor((H-h)/2);
-  const scale=Math.max(W/w,H/h);
-  const R=c.frac*Math.min(W,H);
-  return {w,h,W,H,p,q,left,top,right:W-w-left,bottom:H-h-top,scale,R,sigma:R*c.soft};
+    '画布过大。请提高原图占比或调整目标比例。');
 }
 
-return {gcd,dimensions,geometry};
+// 余量为奇数时，居中位置向左上取整。两边必须分别计算，确保都可以贴边。
+function axisBounds(gap){
+  const center=Math.floor(gap/2);
+  return {min:-center,max:gap-center,center};
+}
+function axisFraction(px,gap){
+  const {min,max}=axisBounds(gap);
+  const d=Math.max(min,Math.min(max,Math.round(px)));
+  return d?d/(d<0?-min:max):0;
+}
+function axisOffset(value,gap){
+  const {min,max}=axisBounds(gap);
+  check(Number.isFinite(value),'位置无效');
+  const delta=Math.round(Math.min(1,Math.abs(value))*(value<0?-min:max));
+  return delta&&value<0?-delta:delta;
+}
+function place(w,h,W,H,c){
+  const dx=axisOffset(c.x??0,W-w),dy=axisOffset(c.y??0,H-h);
+  const left=Math.floor((W-w)/2)+dx,top=Math.floor((H-h)/2)+dy;
+  return {w,h,W,H,dx,dy,left,top,right:W-w-left,bottom:H-h-top};
+}
+
+// 原图占比是 max(w/W, h/H) 的目标上界。只改变画布，绝不缩放原片。
+function canvas(w,h,p,q,c){
+  const size=c.size??100;
+  check(Number.isInteger(size)&&size>=1&&size<=100,'原图占比应为 1% 至 100% 的整数');
+  if(c.exact){
+    const k=Math.ceil(Math.max(w*100/(p*size),h*100/(q*size)));
+    return [k*p,k*q];
+  }
+  // 容许取整误差。100% 时保留原来只扩一边的算法。
+  if(w*q>=h*p){
+    const W=Math.ceil(w*100/size);
+    return [W,Math.max(Math.ceil(h*100/size),Math.round(W*q/p))];
+  }
+  const H=Math.ceil(h*100/size);
+  return [Math.max(Math.ceil(w*100/size),Math.round(H*p/q)),H];
+}
+
+function geometry(w,h,c){
+  dimensions(w,h);
+  const mode=c.mode??'expand',whole=mode==='blur',solid=mode==='fill';
+  check(whole||solid||mode==='expand','未知的处理方式');
+  const a=whole?w:c.rw,b=whole?h:c.rh;
+  check([a,b].every(v=>Number.isSafeInteger(v)&&v>0&&v<=1000000),'请输入有效的参考宽度和高度');
+  if(!solid)check(c.frac>=.001&&c.frac<=.25&&c.soft>=0&&c.soft<=1,'散焦参数超出范围');
+  const d=gcd(a,b),p=a/d,q=b/d;
+  const [W,H]=whole?[w,h]:canvas(w,h,p,q,c);
+  dimensions(W,H);
+  const rect=place(w,h,W,H,whole?{}:c);
+  const changed=whole||W!==w||H!==h;
+  const scale=solid?1:Math.max(W/w,H/h);
+  const R=solid?0:c.frac*Math.min(W,H);
+  return {...rect,p,q,mode,changed,blur:!solid&&changed,scale,R,sigma:solid?0:R*c.soft};
+}
+
+// 屏幕预览把整幅构图等比映射到显示像素。导出路径从不使用此函数。
+function thumbnail(g){
+  const z=Math.min(1,850/g.W,640/g.H);
+  const px=n=>Math.max(1,Math.round(n*z));
+  const w=px(g.w),h=px(g.h),W=px(g.W),H=px(g.H);
+  const rect=place(w,h,W,H,{
+    x:axisFraction(g.dx,g.W-g.w),y:axisFraction(g.dy,g.H-g.h)
+  });
+  const ratio=Math.min(W,H)/Math.min(g.W,g.H);
+  return {...g,...rect,R:g.R*ratio,sigma:g.sigma*ratio,
+    scale:g.mode==='fill'?1:Math.max(W/w,H/h)};
+}
+
+return {gcd,dimensions,axisBounds,axisFraction,axisOffset,geometry,thumbnail};
 })();
 // src/optics/integrate.js
 const __unit2=(()=>{
@@ -376,11 +431,11 @@ function makeKernel(R,sigma){
   return {...disk,g,weights,halo,variance};
 }
 function opticsStats(geo) {
-  if(geo.W===geo.w&&geo.H===geo.h)return null;
+  if(!geo.blur)return null;
   const {R,sigma,scale}=geo,variance=R*R/4+sigma*sigma;
   const {halo,combined}=support(R,sigma);
   return {R,sigma,variance,effective:Math.sqrt(variance),support:halo,combined,
-    total:Math.sqrt(variance+scale*scale/3),ee80:R*energyRadius(sigma/R)};
+    total:Math.sqrt(variance+(scale===1?0:scale*scale/3)),ee80:R*energyRadius(sigma/R)};
 }
 
 return {diskCell,aperture,support,makeKernel,opticsStats};
@@ -404,7 +459,7 @@ function planMemory(geo,inputMax,max,c,bytes=0,icc=false,complex=false){
   const source=w*h*(inputMax===255?4:8),pixels=W*H*(max===255?4:8);
   const fixed=bytes+16*MiB+(icc?36*MiB:0);
   const {d,g,halo}=support(R,sigma);
-  // 分阶段峰值。候选压缩只计数，胜者第二遍压缩才保留分片，最后合并为 PNG。
+  // 分阶段峰值。候选压缩只计数，胜者第二遍压缩直接写入 PNG。
   const raw=pixels+H,compressed=Math.ceil(raw*1.04)+1048576;
   const rowBytes=Math.max(w,h,W)*8;
   const decode=fixed+source*(c.bitmap?3:1)+rowBytes*4;
@@ -412,14 +467,14 @@ function planMemory(geo,inputMax,max,c,bytes=0,icc=false,complex=false){
   const verify=fixed+source+pixels+compressed+rowBytes*4;
   const limit=memoryLimit(c);
   function usage(tile){
-    if(W===w&&H===h)return fixed+source+pixels;
+    const cms=complex?w*h*24+64*MiB:0;
+    const tables=(inputMax+max+2)*8*4;
+    if(!geo.blur)return fixed+source+pixels;
     const bw=Math.min(tile,W),bh=Math.min(tile,H);
     const n=bw+2*halo,m=bh+2*halo,cols=bw+2*d;
     const plans=(n+m)*48;
     const ring=8*cols*(2*g+1),workspace=8*(12*n+6*cols);
     const planes=8*bw*bh*(complex?4:2);
-    const tables=(inputMax+max+2)*8*4;
-    const cms=complex?w*h*24+64*MiB:0;
     return fixed+source+pixels+plans+ring+workspace+planes+tables+cms+1024*(d+1);
   }
   const manual=c.tile===0?Math.max(W,H):c.tile;
@@ -438,8 +493,138 @@ function planMemory(geo,inputMax,max,c,bytes=0,icc=false,complex=false){
 
 return {memoryLimit,checkInput,planMemory};
 })();
-// vendor/pako.js
+// src/color/transfer.js
 const __unit5=(()=>{
+const { check }=__unit0;
+
+const srgb=x=>x<=0.04045?x/12.92:((x+0.055)/1.055)**2.4;
+
+// ITU-T H.273 §8.2 表 3。分段交点满足函数值与斜率连续，不能混用简写的 0.081 和 1.099。
+function segmented(slope,p,beta){
+  const alpha=1+slope*(1/p-1)*beta,cut=slope*beta;
+  return v=>v<cut?v/slope:((v+(alpha-1))/alpha)**(1/p);
+}
+const bt=segmented(4.5,.45,0.018053968510807807);
+const st240=segmented(4,.45,0.022821585529445);
+const rgb13=segmented(12.92,1/2.4,0.0030412825601275204);
+function pq(v){
+  const t=v**(32/2523);
+  return (Math.max(0,t-3424/4096)/(2413/128-2392/128*t))**(16384/2610);
+}
+function hlg(v){
+  const a=.17883277,b=1-4*a,c=.5-a*Math.log(4*a);
+  return v<=.5?v*v/3:(Math.exp((v-c)/a)+b)/12;
+}
+const curves={
+  1:['BT.709 · 场景光',bt], 4:['Gamma 2.2',x=>x**2.2],5:['Gamma 2.8',x=>x**2.8],
+  6:['SMPTE 170M · 场景光',bt],7:['SMPTE 240M',st240],8:['线性',x=>x],
+  11:['IEC 61966-2-4',bt],13:['sRGB · cICP',rgb13],
+  14:['BT.2020 10 bit · 场景光',bt],15:['BT.2020 12 bit · 场景光',bt],
+  16:['PQ · 显示光',pq],17:['ST 428-1 · 显示光',x=>(52.37/48)*x**2.6],
+  18:['HLG · 场景光',hlg]
+};
+function standard(code){
+  check(Object.hasOwn(curves,code),'不支持的 cICP 传递函数 '+code);
+  return curves[code];
+}
+function normalize(v,max,narrow){
+  return narrow?(v/(max===65535?256:1)-16)/219:v/max;
+}
+function convertSample(v,from,to,narrow){
+  return from===to?v:v*(narrow?256:257);
+}
+function sequenceOK(values,name){
+  for(let i=0;i<values.length;i++){
+    if(!Number.isFinite(values[i]))throw new Error(name+' 含非有限值 '+i);
+    if(i&&values[i]<values[i-1])throw new Error(name+' 非单调 '+i);
+  }
+  check(values.at(-1)>values[0],name+' 动态范围为零');
+}
+function lower(values,t,equalRight){
+  let l=0,r=values.length;
+  while(l<r){
+    const m=(l+r)>>>1;
+    if(values[m]<t||equalRight&&values[m]===t)l=m+1;else r=m;
+  }
+  return l;
+}
+function makeTable(fn,max,outMax,narrow=false){
+  const linear=(v,M)=>{
+    const x=normalize(v,M,narrow);
+    return x<0?-fn(-x):fn(x);
+  };
+  const toLinear=Float64Array.from({length:max+1},(_,i)=>linear(i,max));
+  const thresholds=Float64Array.from({length:outMax},(_,i)=>linear(i+.5,outMax));
+  sequenceOK(toLinear,'输入曲线');sequenceOK(thresholds,'输出阈值');
+  const first=linear(0,outMax),last=linear(outMax,outMax);
+  check(Number.isFinite(first)&&Number.isFinite(last)&&first<=thresholds[0]&&last>=thresholds.at(-1),'曲线端点无效');
+  let flat=false;
+  for(let i=1;i<outMax;i++)if(thresholds[i]===thresholds[i-1]){flat=true;break;}
+  function encode(t,delta=0){
+    if(!Number.isFinite(t))throw new Error('反预乘或色彩变换得到非有限值');
+    // 限于可表示的整个信号域，保留窄范围的超黑和超白。平台等值取可选区间中点。
+    t=Math.max(first,Math.min(last,t));
+    let j=lower(thresholds,t,true);
+    if(flat&&j>0&&thresholds[j-1]===t){
+      const start=lower(thresholds,t,false);
+      if(j-start>1)return Math.round((start+j)*.5);
+    }
+    if(delta>0&&j<outMax&&t>=linear(j+.5-delta,outMax))j++;
+    else if(delta<0&&j>0&&t<linear(j-.5-delta,outMax))j--;
+    return j;
+  }
+  return {toLinear,thresholds,encode};
+}
+function channelTables(curves,from,to,narrow){
+  const unique=[],seen=new Map();
+  return curves.map(fn=>{
+    if(seen.has(fn))return seen.get(fn);
+    const tab=makeTable(fn,from,to,narrow);
+    const same=unique.find(a=>a.toLinear.every((x,i)=>x===tab.toLinear[i])&&
+      a.thresholds.every((x,i)=>x===tab.thresholds[i]));
+    if(!same)unique.push(tab);
+    seen.set(fn,same||tab);
+    return same||tab;
+  });
+}
+
+return {srgb,standard,normalize,convertSample,sequenceOK,makeTable,channelTables};
+})();
+// src/foreground.js
+const __unit6=(()=>{
+const { convertSample }=__unit5;
+const { check }=__unit0;
+
+// 平移只改变目标行的起点，与位置无关的位深转换也绕过色调往返。
+function placeForeground(im,out,g,{max,narrow}){
+  if(g.mode==='blur')return;
+  for(let y=0;y<im.h;y++){
+    const from=y*im.w*4,to=((g.top+y)*g.W+g.left)*4;
+    if(im.max===max)out.set(im.data.subarray(from,from+im.w*4),to);
+    else for(let i=0;i<im.w*4;i++)out[to+i]=convertSample(im.data[from+i],im.max,max,narrow&&i%4!==3);
+  }
+}
+
+// 只铺画布空白处，保留原片自身的透明度。颜色采用输出文件的 RGB 编码。
+function fillCanvas(pixels,fill,max,policy){
+  if(fill==='transparent')return;
+  check(/^#[0-9a-f]{6}$/i.test(fill),'请选择有效的填充颜色');
+  const rgb=[1,3,5].map(i=>parseInt(fill.slice(i,i+2),16));
+  if(policy.profile?.gray&&!rgb.every(v=>v===rgb[0])){
+    throw new Error('这张图的灰度 ICC 只支持灰阶或透明填充。请改用灰阶颜色或先转为 RGB。');
+  }
+  const encoded=rgb.map(v=>policy.narrow
+    ?Math.round((16+v*219/255)*(max===255?1:256)):v*(max===255?1:257));
+  const [r,g,b]=encoded;
+  for(let i=0;i<pixels.length;i+=4){
+    pixels[i]=r;pixels[i+1]=g;pixels[i+2]=b;pixels[i+3]=max;
+  }
+}
+
+return {placeForeground,fillCanvas};
+})();
+// vendor/pako.js
+const __unit7=(()=>{
 /* Pako 1.0.11. The following original zlib modules are packaged for an offline Web Worker.
 (The MIT License)
 
@@ -6728,8 +6913,8 @@ module.exports = ZStream;
 return {pako};
 })();
 // src/png/inflate.js
-const __unit6=(()=>{
-const { pako }=__unit5;
+const __unit8=(()=>{
+const { pako }=__unit7;
 const { check, join }=__unit0;
 
 // 只接受一个完整的 RFC 1950 数据流。用底层流状态核对 Adler-32、输入余量和结束标志。
@@ -6769,7 +6954,7 @@ function unpackProfile(chunk){
 return {inflateChunks,unpackProfile};
 })();
 // src/color/icc.js
-const __unit7=(()=>{
+const __unit9=(()=>{
 const { ascii, check, dv }=__unit0;
 
 // ICC.1:2022 §§7, 10. 仅用经验证的矩阵 + 通道曲线或灰度 TRC 走直接卷积。
@@ -6855,105 +7040,8 @@ function parseProfile(bytes,gray) {
 
 return {parseProfile};
 })();
-// src/color/transfer.js
-const __unit8=(()=>{
-const { check }=__unit0;
-
-const srgb=x=>x<=0.04045?x/12.92:((x+0.055)/1.055)**2.4;
-
-// ITU-T H.273 §8.2 表 3。分段交点满足函数值与斜率连续，不能混用简写的 0.081 和 1.099。
-function segmented(slope,p,beta){
-  const alpha=1+slope*(1/p-1)*beta,cut=slope*beta;
-  return v=>v<cut?v/slope:((v+(alpha-1))/alpha)**(1/p);
-}
-const bt=segmented(4.5,.45,0.018053968510807807);
-const st240=segmented(4,.45,0.022821585529445);
-const rgb13=segmented(12.92,1/2.4,0.0030412825601275204);
-function pq(v){
-  const t=v**(32/2523);
-  return (Math.max(0,t-3424/4096)/(2413/128-2392/128*t))**(16384/2610);
-}
-function hlg(v){
-  const a=.17883277,b=1-4*a,c=.5-a*Math.log(4*a);
-  return v<=.5?v*v/3:(Math.exp((v-c)/a)+b)/12;
-}
-const curves={
-  1:['BT.709 · 场景光',bt], 4:['Gamma 2.2',x=>x**2.2],5:['Gamma 2.8',x=>x**2.8],
-  6:['SMPTE 170M · 场景光',bt],7:['SMPTE 240M',st240],8:['线性',x=>x],
-  11:['IEC 61966-2-4',bt],13:['sRGB · cICP',rgb13],
-  14:['BT.2020 10 bit · 场景光',bt],15:['BT.2020 12 bit · 场景光',bt],
-  16:['PQ · 显示光',pq],17:['ST 428-1 · 显示光',x=>(52.37/48)*x**2.6],
-  18:['HLG · 场景光',hlg]
-};
-function standard(code){
-  check(Object.hasOwn(curves,code),'不支持的 cICP 传递函数 '+code);
-  return curves[code];
-}
-function normalize(v,max,narrow){
-  return narrow?(v/(max===65535?256:1)-16)/219:v/max;
-}
-function convertSample(v,from,to,narrow){
-  return from===to?v:v*(narrow?256:257);
-}
-function sequenceOK(values,name){
-  for(let i=0;i<values.length;i++){
-    if(!Number.isFinite(values[i]))throw new Error(name+' 含非有限值 '+i);
-    if(i&&values[i]<values[i-1])throw new Error(name+' 非单调 '+i);
-  }
-  check(values.at(-1)>values[0],name+' 动态范围为零');
-}
-function lower(values,t,equalRight){
-  let l=0,r=values.length;
-  while(l<r){
-    const m=(l+r)>>>1;
-    if(values[m]<t||equalRight&&values[m]===t)l=m+1;else r=m;
-  }
-  return l;
-}
-function makeTable(fn,max,outMax,narrow=false){
-  const linear=(v,M)=>{
-    const x=normalize(v,M,narrow);
-    return x<0?-fn(-x):fn(x);
-  };
-  const toLinear=Float64Array.from({length:max+1},(_,i)=>linear(i,max));
-  const thresholds=Float64Array.from({length:outMax},(_,i)=>linear(i+.5,outMax));
-  sequenceOK(toLinear,'输入曲线');sequenceOK(thresholds,'输出阈值');
-  const first=linear(0,outMax),last=linear(outMax,outMax);
-  check(Number.isFinite(first)&&Number.isFinite(last)&&first<=thresholds[0]&&last>=thresholds.at(-1),'曲线端点无效');
-  let flat=false;
-  for(let i=1;i<outMax;i++)if(thresholds[i]===thresholds[i-1]){flat=true;break;}
-  function encode(t,delta=0){
-    if(!Number.isFinite(t))throw new Error('反预乘或色彩变换得到非有限值');
-    // 限于可表示的整个信号域，保留窄范围的超黑和超白。平台等值取可选区间中点。
-    t=Math.max(first,Math.min(last,t));
-    let j=lower(thresholds,t,true);
-    if(flat&&j>0&&thresholds[j-1]===t){
-      const start=lower(thresholds,t,false);
-      if(j-start>1)return Math.round((start+j)*.5);
-    }
-    if(delta>0&&j<outMax&&t>=linear(j+.5-delta,outMax))j++;
-    else if(delta<0&&j>0&&t<linear(j-.5-delta,outMax))j--;
-    return j;
-  }
-  return {toLinear,thresholds,encode};
-}
-function channelTables(curves,from,to,narrow){
-  const unique=[],seen=new Map();
-  return curves.map(fn=>{
-    if(seen.has(fn))return seen.get(fn);
-    const tab=makeTable(fn,from,to,narrow);
-    const same=unique.find(a=>a.toLinear.every((x,i)=>x===tab.toLinear[i])&&
-      a.thresholds.every((x,i)=>x===tab.thresholds[i]));
-    if(!same)unique.push(tab);
-    seen.set(fn,same||tab);
-    return same||tab;
-  });
-}
-
-return {srgb,standard,normalize,convertSample,sequenceOK,makeTable,channelTables};
-})();
 // src/color/cms.js
-const __unit9=(()=>{
+const __unit10=(()=>{
 const { check }=__unit0;
 
 // 可选的 Little CMS 2 单文件构建。入口只存在于当前 Worker，绝不下载外部模块。
@@ -7006,15 +7094,15 @@ async function openCMS(profile){
 return {openCMS};
 })();
 // src/color/policy.js
-const __unit10=(()=>{
+const __unit11=(()=>{
 const { check, dv }=__unit0;
-const { unpackProfile }=__unit6;
-const { parseProfile }=__unit7;
-const { srgb, standard, channelTables }=__unit8;
-const { openCMS }=__unit9;
+const { unpackProfile }=__unit8;
+const { parseProfile }=__unit9;
+const { srgb, standard, channelTables }=__unit5;
+const { openCMS }=__unit10;
 
 const srgbXY=[31270,32900,64000,33000,30000,60000,15000,6000];
-function colorPlan(im,c,changed,notes){
+function colorPlan(im,c,changed,notes,edited=changed){
   const m=Object.fromEntries(im.color),out=[];
   const narrow=m.cICP?.[3]===0;
   let profile;
@@ -7030,7 +7118,7 @@ function colorPlan(im,c,changed,notes){
   for(const [t,v] of im.color){
     if(t==='sRGB'&&m.iCCP)continue;
     if((t==='cHRM'||t==='gAMA')&&mismatch)continue;
-    if(t==='cLLI'&&changed){notes.push('扩图后移除旧 cLLI 亮度统计');continue;}
+    if(t==='cLLI'&&edited){notes.push('扩图后移除旧 cLLI 亮度统计');continue;}
     if(t==='mDCV'&&(!m.cICP||![16,18].includes(m.cICP[1])||dv(v).getUint32(16)<dv(v).getUint32(20)))continue;
     out.push([t,v]);
   }
@@ -7045,7 +7133,7 @@ function colorPlan(im,c,changed,notes){
     }else notes.push(changed?'无传递标记，假定 sRGB，不新增标记':'未新增色彩标记');
     name='sRGB 假设';
   }
-  if(!changed)return {narrow,color:out,name:'原样本直通',level:'直通'};
+  if(!changed)return {narrow,profile,color:out,name:'原样本直通',level:'直通'};
   try{
     if(m.cICP)[name,fn]=standard(m.cICP[1]);
     else if(profile){
@@ -7085,7 +7173,7 @@ async function prepareColor(plan,im,max,c,notes){
 return {colorPlan,prepareColor};
 })();
 // src/optics/map.js
-const __unit11=(()=>{
+const __unit12=(()=>{
 const F64=Float64Array;
 // 非负三次 B 样条重建，避免强反差的锐化振铃。镜像延拓的是原片边界，
 // 不是裁后的画布边界。坐标始终使用像素中心，不对缩放倍数取整。
@@ -7097,6 +7185,8 @@ function mapAxis(n,N,start,len,scale) {
       const a=((f+k-1)%(2*n)+2*n)%(2*n);
       idx[j+k]=a<n?a:2*n-1-a;
     }
+    // 原尺寸散焦直接对原片卷积，跳过 B 样条重建。
+    if(scale===1&&n===N){wt[j+1]=1;continue;}
     const t2=t*t,t3=t2*t;
     wt[j]=(1-t)**3/6;wt[j+1]=(4-6*t2+3*t3)/6;
     wt[j+2]=(1+3*t+3*t2-3*t3)/6;wt[j+3]=t3/6;
@@ -7107,8 +7197,8 @@ function mapAxis(n,N,start,len,scale) {
 return {mapAxis};
 })();
 // src/optics/plane.js
-const __unit12=(()=>{
-const { mapAxis }=__unit11;
+const __unit13=(()=>{
+const { mapAxis }=__unit12;
 
 function makeBlockPlan(im,geo,block,kernel){
   const {x,y,bw,bh}=block,{g,d,halo}=kernel;
@@ -7189,13 +7279,14 @@ function plane(im,plan,c,lin,xyz=null){
 return {makeBlockPlan,prefixPair,plane};
 })();
 // src/render.js
-const __unit13=(()=>{
+const __unit14=(()=>{
 const { check }=__unit0;
+const { placeForeground, fillCanvas }=__unit6;
 const { geometry }=__unit1;
-const { colorPlan, prepareColor }=__unit10;
-const { convertSample }=__unit8;
+const { colorPlan, prepareColor }=__unit11;
+const { convertSample }=__unit5;
 const { makeKernel, opticsStats }=__unit3;
-const { makeBlockPlan, plane }=__unit12;
+const { makeBlockPlan, plane }=__unit13;
 const { planMemory }=__unit4;
 
 // 全局 8×8 Bayer，相邻通道共用位移，不抖动 Alpha。与调度顺序和块边界无关。
@@ -7253,45 +7344,47 @@ function compositeBlock(im,plan,pixels,geo,ctx){
     }
   }
 }
-async function render(im,c,progress=()=>{}){
-  const geo=geometry(im.w,im.h,c);
-  const {w,h,W,H,left,top,right,bottom,R,sigma}=geo;
+function blurBackground(im,pixels,g,ctx,tile,stats,progress){
+  const {w,h,W,H,left,top,right,bottom,R,sigma}=g;
+  const kernel=makeKernel(R,sigma);
+  stats.discreteVariance=kernel.variance;
+  stats.integralAdjustment=kernel.correction;
+  stats.grayPass=ctx.fastGray;
+  const areas=g.mode==='blur'?[[0,0,W,H]]:[
+    [0,0,left,H],[left+w,0,right,H],[left,0,w,top],[left,top+h,w,bottom]
+  ];
+  const count=g.mode==='blur'?W*H:W*H-w*h;
+  let done=0;
+  for(const [sx,sy,sw,sh] of areas){
+    if(!sw||!sh)continue;
+    for(let y=sy;y<sy+sh;y+=tile)for(let x=sx;x<sx+sw;x+=tile){
+      const bw=Math.min(tile,sx+sw-x),bh=Math.min(tile,sy+sh-y);
+      const block=makeBlockPlan(im,g,{x,y,bw,bh},kernel);
+      compositeBlock(im,block,pixels,g,ctx);
+      done+=bw*bh;
+      progress('散焦',.05+.44*done/count);
+    }
+  }
+}
+
+async function render(im,c,progress=()=>{},geo=geometry(im.w,im.h,c)){
+  const {w,h,W,H,blur,changed}=geo;
   check(im.data.length===w*h*4,'解码样本数量错误');
-  const notes=[...(im.notes||[])],changed=W!==w||H!==h;
-  const max=c.high?65535:im.max;
-  const policy=colorPlan(im,c,changed,notes);
+  const notes=[...(im.notes||[])],max=c.high?65535:im.max;
+  const policy=colorPlan(im,c,blur,notes,changed);
   const memory=planMemory(geo,im.max,max,c,c.sourceBytes||0,!!policy.profile,!!policy.cms);
-  const {tile}=memory,features=examine(im);
+  const features=examine(im);
   const pixels=new (max===65535?Uint16Array:Uint8Array)(W*H*4);
   const stats=opticsStats(geo);
-  if(changed){
-    const kernel=makeKernel(R,sigma);
-    stats.discreteVariance=kernel.variance;stats.integralAdjustment=kernel.correction;
-    const {cms,tabs}=await prepareColor(policy,im,max,c,notes);
-    const fastGray=!cms&&features.gray&&tabs[0]===tabs[1]&&tabs[0]===tabs[2];
-    stats.grayPass=fastGray;
-    try{
-      const ctx={...features,fastGray,max,cms,tabs,narrow:policy.narrow,
-        xyz:cms?cms.input(im):null,dither:c.dither&&max===255};
-      const sides=[[0,0,left,H],[left+w,0,right,H],[left,0,w,top],[left,top+h,w,bottom]];
-      let done=0;
-      for(const [sx,sy,sw,sh] of sides){
-        if(!sw||!sh)continue;
-        for(let y=sy;y<sy+sh;y+=tile)for(let x=sx;x<sx+sw;x+=tile){
-          const bw=Math.min(tile,sx+sw-x),bh=Math.min(tile,sy+sh-y);
-          const block=makeBlockPlan(im,geo,{x,y,bw,bh},kernel);
-          compositeBlock(im,block,pixels,geo,ctx);
-          done+=bw*bh;
-          progress('线性光散焦',.05+.44*done/(W*H-w*h));
-        }
-      }
-    }finally{cms?.close();}
-  }
-  for(let y=0;y<h;y++){
-    const from=y*w*4,to=((top+y)*W+left)*4;
-    if(im.max===max)pixels.set(im.data.subarray(from,from+w*4),to);
-    else for(let i=0;i<w*4;i++)pixels[to+i]=convertSample(im.data[from+i],im.max,max,policy.narrow&&i%4!==3);
-  }
+  if(geo.mode==='fill'&&changed)fillCanvas(pixels,c.fill??'#ffffff',max,policy);
+  const {cms,tabs}=blur?await prepareColor(policy,im,max,c,notes):{};
+  try{
+    const ctx={...features,max,cms,tabs,narrow:policy.narrow,
+      fastGray:blur&&!cms&&features.gray&&tabs[0]===tabs[1]&&tabs[0]===tabs[2],
+      xyz:cms?cms.input(im):null,dither:c.dither&&max===255};
+    if(blur)blurBackground(im,pixels,geo,ctx,memory.tile,stats,progress);
+    placeForeground(im,pixels,geo,ctx);
+  }finally{cms?.close();}
   return {data:pixels,w:W,h:H,max,color:policy.color,gray:im.gray,geo,notes,
     info:{stats,memory,profile:policy.name,level:policy.level,narrow:policy.narrow}};
 }
@@ -7299,7 +7392,7 @@ async function render(im,c,progress=()=>{}){
 return {bayer,render};
 })();
 // src/png/orientation.js
-const __unit14=(()=>{
+const __unit15=(()=>{
 const { ascii, dv }=__unit0;
 // 仅解析所需方向。输出使用显示方向的像素，不复制 EXIF。
 function orientation(t) {
@@ -7320,10 +7413,10 @@ function orientation(t) {
 return {orientation};
 })();
 // src/png/structure.js
-const __unit15=(()=>{
+const __unit16=(()=>{
 const { check, sig, dv, ascii, crc }=__unit0;
 const { dimensions }=__unit1;
-const { orientation }=__unit14;
+const { orientation }=__unit15;
 
 const colors = new Set(['cICP','cHRM','gAMA','iCCP','sRGB','mDCV','cLLI']);
 const early = new Set([...colors,'sBIT']);
@@ -7427,10 +7520,10 @@ function parsePNG(a) {
 return {readHeader,parsePNG};
 })();
 // src/png/decode.js
-const __unit16=(()=>{
+const __unit17=(()=>{
 const { check, dv, paeth }=__unit0;
-const { inflateChunks }=__unit6;
-const { parsePNG }=__unit15;
+const { inflateChunks }=__unit8;
+const { parsePNG }=__unit16;
 
 const adam7=[[0,0,8,8],[4,0,8,8],[0,4,4,8],[2,0,4,4],[0,2,2,4],[1,0,2,2],[0,1,1,2]];
 
@@ -7511,7 +7604,7 @@ function readPNG(a,compare=null){return decodeParsed(parsePNG(a),compare);}
 return {decodeParsed,readPNG};
 })();
 // src/png/formats.js
-const __unit17=(()=>{
+const __unit18=(()=>{
 const { chunk }=__unit0;
 
 function rgbKey(a,i){return ((a[i]<<24)|(a[i+1]<<16)|(a[i+2]<<8)|a[i+3])>>>0;}
@@ -7623,10 +7716,10 @@ function formats(im){
 return {formats};
 })();
 // src/png/encode.js
-const __unit18=(()=>{
-const { pako }=__unit5;
+const __unit19=(()=>{
+const { pako }=__unit7;
 const { check, sig, be32, join, chunk, crc, paeth }=__unit0;
-const { formats }=__unit17;
+const { formats }=__unit18;
 
 const IDAT_SIZE=8*1024*1024;
 function pngLength(compressed,headerBytes,extraBytes){
@@ -7720,14 +7813,14 @@ function encode(im,progress=()=>{}){
 return {pngLength,encode};
 })();
 // src/engine.js
-const __unit19=(()=>{
+const __unit20=(()=>{
 const { sig, check }=__unit0;
 const { geometry }=__unit1;
 const { checkInput, planMemory }=__unit4;
-const { parsePNG }=__unit15;
-const { decodeParsed }=__unit16;
-const { encode }=__unit18;
-const { render }=__unit13;
+const { parsePNG }=__unit16;
+const { decodeParsed }=__unit17;
+const { encode }=__unit19;
+const { render }=__unit14;
 
 function verify(png,im){
   const p=parsePNG(png);
@@ -7764,7 +7857,7 @@ async function processImage(bytes,config,progress=()=>{},decode=null){
 return {verify,processImage};
 })();
 // src/bitmap.js
-const __unit20=(()=>{
+const __unit21=(()=>{
 const { ascii }=__unit0;
 const { planMemory }=__unit4;
 const { geometry }=__unit1;
@@ -7829,23 +7922,24 @@ async function decodeBitmap(bytes,c) {
 return {decodeBitmap};
 })();
 // src/worker.js
-const __unit21=(()=>{
+const __unit22=(()=>{
 const { crc }=__unit0;
-const { geometry }=__unit1;
+const { geometry, thumbnail }=__unit1;
 const { opticsStats }=__unit3;
 const { checkInput }=__unit4;
-const { render }=__unit13;
-const { processImage }=__unit19;
-const { decodeBitmap }=__unit20;
+const { render }=__unit14;
+const { processImage }=__unit20;
+const { decodeBitmap }=__unit21;
 
 self.onmessage=async ({data:m})=>{
   const id=m.id;
   try{
     if(m.preview){
       const g=geometry(m.W,m.H,m.cfg);
-      const c={...m.cfg,rw:g.W,rh:g.H,exact:false,high:false,dither:false,
+      const thumb=thumbnail(g);
+      const c={...m.cfg,high:false,dither:false,
         approx:false,tagSRGB:false,memory:128,reserved:0};
-      const im=await render({data:m.data,w:m.w,h:m.h,max:255,color:[]},c);
+      const im=await render({data:m.data,w:thumb.w,h:thumb.h,max:255,color:[]},c,undefined,thumb);
       self.postMessage({id,preview:true,data:im.data,w:im.w,h:im.h,g,stats:opticsStats(g)},[im.data.buffer]);
       return;
     }
@@ -7954,8 +8048,124 @@ function archive(list){
 
 return {archive};
 })();
-// src/ui/metrics.js
+// src/binary.js
 const __unit2=(()=>{
+const U8=Uint8Array;
+const sig = U8.of(137,80,78,71,13,10,26,10);
+const ascii = (a,i,n) => String.fromCharCode(...a.subarray(i,i+n));
+const tag = s => U8.from(s, ch=>ch.charCodeAt(0));
+const dv = b => new DataView(b.buffer,b.byteOffset,b.length);
+const be32 = n => U8.of(n>>>24,n>>>16,n>>>8,n);
+function join(arr) {
+  const b = new U8(arr.reduce((n,x)=>n+x.length,0));
+  let i=0; for (const a of arr) {b.set(a,i); i+=a.length;}
+  return b;
+}
+function check(ok,msg) {if (!ok) throw new Error(msg);}
+const ct = Uint32Array.from({length:256},(_,n)=>{
+  for(let i=0;i<8;++i) n=(n>>>1)^((n&1)?0xedb88320:0); return n;
+});
+function crc(b,start=0,end=b.length) {
+  let v=-1;
+  for(let i=start;i<end;i++) v=(v>>>8)^ct[(v^b[i])&255];
+  return (v^-1)>>>0;
+}
+function chunk(t,b) {
+  const c=new U8(b.length+12);
+  c.set(be32(b.length)); c.set(tag(t),4); c.set(b,8);
+  c.set(be32(crc(c,4,c.length-4)),c.length-4); return c;
+}
+function paeth(a,b,c) {
+  const u=Math.abs(b-c),v=Math.abs(a-c),z=Math.abs(a+b-2*c);
+  return u<=v&&u<=z?a:v<=z?b:c;
+}
+
+return {sig,ascii,dv,be32,join,check,crc,chunk,paeth};
+})();
+// src/geometry.js
+const __unit3=(()=>{
+const { check }=__unit2;
+
+function gcd(a,b){while(b){const m=a%b;a=b;b=m;}return a;}
+function dimensions(w,h){
+  check(Number.isSafeInteger(w)&&Number.isSafeInteger(h)&&w>0&&h>0,'尺寸无效');
+  check(w*h<=120000000 && w<=250000 && h<=250000,
+    '画布过大。请提高原图占比或调整目标比例。');
+}
+
+// 余量为奇数时，居中位置向左上取整。两边必须分别计算，确保都可以贴边。
+function axisBounds(gap){
+  const center=Math.floor(gap/2);
+  return {min:-center,max:gap-center,center};
+}
+function axisFraction(px,gap){
+  const {min,max}=axisBounds(gap);
+  const d=Math.max(min,Math.min(max,Math.round(px)));
+  return d?d/(d<0?-min:max):0;
+}
+function axisOffset(value,gap){
+  const {min,max}=axisBounds(gap);
+  check(Number.isFinite(value),'位置无效');
+  const delta=Math.round(Math.min(1,Math.abs(value))*(value<0?-min:max));
+  return delta&&value<0?-delta:delta;
+}
+function place(w,h,W,H,c){
+  const dx=axisOffset(c.x??0,W-w),dy=axisOffset(c.y??0,H-h);
+  const left=Math.floor((W-w)/2)+dx,top=Math.floor((H-h)/2)+dy;
+  return {w,h,W,H,dx,dy,left,top,right:W-w-left,bottom:H-h-top};
+}
+
+// 原图占比是 max(w/W, h/H) 的目标上界。只改变画布，绝不缩放原片。
+function canvas(w,h,p,q,c){
+  const size=c.size??100;
+  check(Number.isInteger(size)&&size>=1&&size<=100,'原图占比应为 1% 至 100% 的整数');
+  if(c.exact){
+    const k=Math.ceil(Math.max(w*100/(p*size),h*100/(q*size)));
+    return [k*p,k*q];
+  }
+  // 容许取整误差。100% 时保留原来只扩一边的算法。
+  if(w*q>=h*p){
+    const W=Math.ceil(w*100/size);
+    return [W,Math.max(Math.ceil(h*100/size),Math.round(W*q/p))];
+  }
+  const H=Math.ceil(h*100/size);
+  return [Math.max(Math.ceil(w*100/size),Math.round(H*p/q)),H];
+}
+
+function geometry(w,h,c){
+  dimensions(w,h);
+  const mode=c.mode??'expand',whole=mode==='blur',solid=mode==='fill';
+  check(whole||solid||mode==='expand','未知的处理方式');
+  const a=whole?w:c.rw,b=whole?h:c.rh;
+  check([a,b].every(v=>Number.isSafeInteger(v)&&v>0&&v<=1000000),'请输入有效的参考宽度和高度');
+  if(!solid)check(c.frac>=.001&&c.frac<=.25&&c.soft>=0&&c.soft<=1,'散焦参数超出范围');
+  const d=gcd(a,b),p=a/d,q=b/d;
+  const [W,H]=whole?[w,h]:canvas(w,h,p,q,c);
+  dimensions(W,H);
+  const rect=place(w,h,W,H,whole?{}:c);
+  const changed=whole||W!==w||H!==h;
+  const scale=solid?1:Math.max(W/w,H/h);
+  const R=solid?0:c.frac*Math.min(W,H);
+  return {...rect,p,q,mode,changed,blur:!solid&&changed,scale,R,sigma:solid?0:R*c.soft};
+}
+
+// 屏幕预览把整幅构图等比映射到显示像素。导出路径从不使用此函数。
+function thumbnail(g){
+  const z=Math.min(1,850/g.W,640/g.H);
+  const px=n=>Math.max(1,Math.round(n*z));
+  const w=px(g.w),h=px(g.h),W=px(g.W),H=px(g.H);
+  const rect=place(w,h,W,H,{
+    x:axisFraction(g.dx,g.W-g.w),y:axisFraction(g.dy,g.H-g.h)
+  });
+  const ratio=Math.min(W,H)/Math.min(g.W,g.H);
+  return {...g,...rect,R:g.R*ratio,sigma:g.sigma*ratio,
+    scale:g.mode==='fill'?1:Math.max(W/w,H/h)};
+}
+
+return {gcd,dimensions,axisBounds,axisFraction,axisOffset,geometry,thumbnail};
+})();
+// src/ui/metrics.js
+const __unit4=(()=>{
 const el=id=>document.getElementById(id);
 function metrics(stats,info){
   const root=el('metrics');
@@ -7989,10 +8199,11 @@ function metrics(stats,info){
 return {metrics};
 })();
 // src/ui/app.js
-const __unit3=(()=>{
+const __unit5=(()=>{
 const { makeSample }=__unit0;
 const { archive }=__unit1;
-const { metrics }=__unit2;
+const { geometry, thumbnail }=__unit3;
+const { metrics }=__unit4;
 
 'use strict';
 const $=id=>document.getElementById(id);
@@ -8094,10 +8305,9 @@ async function preview(id){
     if(x){img=new Image();img.src=x.url;await img.decode();}
     if(id!==revision)return;
     const W=img.naturalWidth||img.width,H=img.naturalHeight||img.height;
-    const p=c.rw/c.rh;
-    const zoom=Math.min(1,850/Math.max(W,H*p),640/Math.max(H,W/p));
+    const {w,h}=thumbnail(geometry(W,H,c));
     const small=document.createElement('canvas');
-    const w=small.width=Math.max(1,Math.round(W*zoom)),h=small.height=Math.max(1,Math.round(H*zoom));
+    small.width=w;small.height=h;
     const ctx=small.getContext('2d',{willReadFrequently:true});
     ctx.imageSmoothingQuality='high';ctx.drawImage(img,0,0,w,h);
     if(original)showCanvas(img===sample?sample:small);
