@@ -1,3 +1,443 @@
+<!doctype html>
+<html lang="zh-CN"><head>
+<meta charset="utf-8">
+<script>
+// 设置区。宽和高只提供比例，例如 2560 × 1440 和 1920 × 1080 完全等效。
+const REFERENCE_WIDTH  = 1920;
+const REFERENCE_HEIGHT = 1080;
+const BLUR_RADIUS      = 0.060; // 圆形光圈半径 ÷ 输出短边
+const SOFTNESS         = 0.22;  // 光圈柔化高斯 σ ÷ 光圈半径
+const EXACT_RATIO      = true;  // false 时只扩一个方向，另一边不动，扩展边四舍五入
+const OUTPUT_16BIT     = false; // true 使 8 位输入也输出 16 位，全范围 ×257，窄范围颜色 ×256，Alpha 一律 ×257
+
+const MEMORY_MIB = 1024; // 支持 256 / 512 / 1024 / 2048 / 4096
+const TAG_SRGB = false;  // 给未标记的普通 PNG 写入 sRGB
+const DITHER = false;    // 仅对新生成的 8 位背景进行有序抖动
+</script>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data: blob:; style-src 'unsafe-inline'; script-src 'unsafe-inline' blob:; worker-src blob:; connect-src 'none'">
+<title>散焦扩图</title>
+<style>*{box-sizing:border-box} [hidden]{display:none!important}
+:root{--bg:#f4f5f2;--card:#fff;--txt:#202e2b;--muted:#64726e;--green:#126553;--dark:#09493d;--line:#dfe4df;--soft:#eaf4ef;--red:#a63724;--rad:17px}
+body{margin:0;background:var(--bg);font:14px/1.55 system-ui,-apple-system,"Microsoft YaHei","PingFang SC",sans-serif;color:var(--txt);font-variant-numeric:tabular-nums}
+body,button,input,select{font-family:system-ui,-apple-system,"Microsoft YaHei","PingFang SC",sans-serif}
+button,input,select{font-size:inherit;color:inherit}button,select,input[type=checkbox],input[type=range]{cursor:pointer}button{background:transparent;border:0;padding:0;display:inline-flex;align-items:center;justify-content:center;gap:7px;font-weight:550;white-space:nowrap;transition:background .14s,color .14s}
+button:disabled,input:disabled,select:disabled{opacity:.48;cursor:default}button:not(:disabled):active{transform:translateY(1px)}
+:focus-visible{outline:3px solid #5cab96;outline-offset:3px}
+h1,h2,h3,p{margin:0}h1{font-size:23px;letter-spacing:.035em}h2{font-size:16px;letter-spacing:.01em}h3{font-size:14px}svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.row,.bar{display:flex;gap:10px;align-items:center}.bar{justify-content:space-between}.wrap{width:min(1180px,92%);margin:auto}.top{height:94px}.brand{gap:13px}.brand>svg{width:40px;height:40px}.privacy,.hint,.muted{color:var(--muted);font-size:13px}.privacy{gap:6px}.privacy svg{width:16px;color:var(--green)}
+.plain{font-size:13px;color:var(--green);border-radius:6px;min-height:30px;padding:3px 6px}.plain:not(:disabled):hover,.icon:not(:disabled):hover{background:var(--soft);color:var(--dark)}
+main{display:grid;grid-template-columns:minmax(0,1fr) 338px;grid-template-areas:"preview options" "queue options";gap:18px 22px;align-items:start;padding-bottom:36px}
+.panel{background:var(--card);border-radius:var(--rad);border:1px solid var(--line);box-shadow:0 2px 5px #30473604;min-width:0}
+.preview{grid-area:preview;padding:17px 19px 0}.switch{display:flex;gap:3px;padding:3px;background:#f0f2ef;border-radius:9px}
+.switch button{padding:6px 14px;border-radius:7px;font-size:13px;color:var(--muted)}.switch button[aria-pressed=true]{background:white;color:var(--txt);box-shadow:0 1px 4px #18392e1a}
+.chip{display:inline-flex;align-items:center;min-height:21px;padding:2px 8px;border-radius:6px;background:var(--soft);color:var(--green);font-weight:550;font-size:11px;max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#stage{position:relative;height:clamp(300px,34vw,444px);margin-top:14px;border-radius:11px;display:flex;align-items:center;justify-content:center;overflow:hidden;background-color:#edf0ed;background-image:radial-gradient(#cfd6d2 .72px,transparent .88px);background-size:12px 12px}
+#stage img,#stage canvas{display:block;object-fit:contain;max-height:100%;max-width:100%;width:auto;height:auto;box-shadow:0 4px 28px #14292616;background:repeating-conic-gradient(#e2e6e3 0 25%,white 0 50%) 0 0/16px 16px}
+#stage .fail{position:absolute;margin:20px;max-width:90%;color:var(--red);background:#fff;padding:12px;border-radius:9px}
+.dim{min-height:55px;font-size:13px;color:var(--muted);gap:6px 15px;flex-wrap:wrap;padding:10px 0}.dim b{color:var(--txt);font-weight:600}.dim .row{gap:7px}.dim svg{width:15px}
+.options{grid-area:options;padding:21px 22px 20px}.options .head{padding-bottom:17px;border-bottom:1px solid var(--line)}
+fieldset{padding:0;margin:0;border:0;min-width:0} .field{margin-top:19px}.heading{font-weight:600}.value{font-weight:650;color:var(--green);font-size:14px}
+.size{display:grid;grid-template-columns:1fr 30px 1fr;gap:8px;align-items:center;margin:10px 0 9px}
+input[type=number],select{border-radius:9px;border:1px solid #d8dfd9;background:white;height:42px;padding:0 11px;width:100%;min-width:0;font-variant-numeric:tabular-nums}input[type=number]{font-weight:600;font-size:16px;appearance:textfield}input::-webkit-inner-spin-button{appearance:none}
+.icon{border-radius:8px;padding:6px;color:var(--muted);height:32px;width:32px;flex-shrink:0}.preset{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-bottom:9px}.preset button,.outline{border:1px solid #dce1dc;border-radius:8px;padding:6px 8px;font-size:13px}.preset button[aria-pressed=true],.preset button:hover:not(:disabled){background:var(--soft);color:var(--green);border-color:#acd2c2}
+.hint{font-size:12px;line-height:1.65}.field select{margin:9px 0 6px}
+input[type=range]{display:block;width:100%;margin:12px 0 4px;accent-color:var(--green)}.range-caption{font-size:12px;color:var(--muted)}
+.tick{border-top:1px solid var(--line);margin-top:19px;padding-top:17px;display:flex;align-items:flex-start;gap:9px;cursor:pointer}.tick input{width:17px;height:17px;margin:2px 0 0;accent-color:var(--green);flex:none}.tick .hint{margin:4px 0 0;display:block}
+.primary,.secondary{width:100%;height:46px;background:var(--green);color:white;border-radius:10px;font-size:15px;font-weight:600}.primary:hover:not(:disabled){background:var(--dark)}
+.secondary{margin-top:9px;background:var(--soft);color:var(--green)}.secondary:hover:not(:disabled){background:#d9eae3}
+.actions{margin-top:21px}.actions .hint{text-align:center;margin:10px -4px 0}.danger{color:var(--red)}.actions progress{width:100%;accent-color:var(--green);height:10px;display:block;margin:8px auto 0}
+.queue{grid-area:queue;padding:17px 19px 18px}.drop{border:1.5px dashed #aec6bc;background:#f7faf8;border-radius:11px;padding:17px 20px;margin-top:12px;gap:14px}.drop strong{font-size:14px;font-weight:600}.drop .hint{margin-top:2px}.inbox{width:38px;height:38px;color:var(--green);background:#e6f1eb;border-radius:10px;display:grid;place-items:center;flex:none}.inbox svg{width:22px;height:22px}.outline{background:white;min-height:36px;padding:6px 11px;flex-grow:0}.outline:hover:not(:disabled){border-color:var(--green);color:var(--green)}
+#pick{background:var(--green);color:white;border-color:var(--green)}#pick:hover:not(:disabled){background:var(--dark)}
+#list{display:grid;gap:6px;margin-top:12px}#list:empty{margin:0}.item{border:1px solid transparent;border-radius:10px;padding:8px 9px;display:flex;gap:9px;align-items:center;min-width:0}.item.active{border-color:#c0dbcf;background:#f5faf7}.item img{width:44px;height:44px;object-fit:cover;border-radius:6px;background:#dde4df;flex:none}
+.pickitem{min-width:0;flex:1;display:flex;justify-content:flex-start;gap:12px;text-align:left}.pickitem div{min-width:0}.pickitem b{font-weight:550;display:block;overflow:hidden;text-overflow:ellipsis}.pickitem small{display:block;font-weight:400;font-size:12px;color:var(--muted);white-space:normal;overflow-wrap:anywhere;margin-top:4px}.pickitem small.danger{color:var(--red)}
+#veil{position:fixed;inset:10px;background:#e4f3edef;border:2px dashed #398972;color:var(--dark);z-index:4;font-weight:650;font-size:20px;display:grid;place-items:center;pointer-events:none;border-radius:20px}
+dialog{color:var(--txt);border:1px solid var(--line);border-radius:18px;background:white;padding:23px;width:min(490px,94%);max-height:88vh}dialog::backdrop{background:#09272066}dialog h3{margin:15px 0 4px}dialog p{color:#51605b;line-height:1.8;font-size:13px}
+@media(min-width:980px) and (min-height:790px){.options{position:sticky;top:14px}}
+@media(max-width:1050px){main{grid-template-columns:minmax(0,1fr) 307px;gap:15px}.wrap{width:95%}.inbox{display:none}.drop{padding:15px 12px}.options{padding:18px}.queue,.preview{padding-left:15px;padding-right:15px}}
+@media(max-width:860px){main{grid-template-columns:minmax(0,1fr);grid-template-areas:"preview" "queue" "options";gap:13px}.top{height:76px}.wrap{width:94%;max-width:700px}#stage{height:clamp(225px,54vw,385px)}.top h1{font-size:21px}.brand>svg{height:35px;width:35px}.inbox{display:grid}.options{padding:17px 19px}.dim{font-size:12px}.chip{max-width:105px}}
+@media(max-width:550px){.privacy,.inbox,.drop .row:first-child{display:none}.top{height:65px}.top .plain{padding:5px 0 5px 6px}.bar{gap:6px}.preview{padding:12px 12px 0}.queue{padding:12px}.drop{padding:0;margin-top:9px;border:0;background:none}.drop .row:last-child,.outline{flex:1}.switch button{padding:5px 11px}#stage{margin-top:11px}.outline{padding:7px}.dim{min-height:43px}.dim>span{display:none}.item{padding:7px 6px;gap:3px}.pickitem{gap:8px}h2{font-size:15px}.options{padding:15px}.options .head{padding-bottom:10px}.field{margin-top:15px}.chip{font-size:10px;padding:2px 6px}.row{gap:8px}.pickitem small{font-size:11px}.mobile{display:block!important}.top .brand{gap:9px}.actions{margin-top:15px}}
+.advanced{border-top:1px solid var(--line);margin-top:15px;padding:12px 0 0}
+.advanced summary{cursor:pointer;font-weight:600;line-height:1.9;color:var(--green);font-size:13px}
+.advanced .setting{display:flex;gap:8px;margin:13px 0;font-size:13px;cursor:pointer}
+.setting input{flex:none;accent-color:var(--green);width:16px;height:16px;margin:3px 0 0}
+.advanced select{margin:6px 0;font-size:13px}.advanced .field{margin-top:10px}
+.report{margin-top:0;padding:9px 0 12px}
+.report dl{display:grid;grid-template-columns:1fr max-content 1fr max-content;gap:9px 12px;align-items:baseline;font-size:12px}
+.report dt{color:var(--muted)}.report dd{margin:0;font-weight:600;text-align:right}
+.report dd:nth-child(4n+2){margin-right:10px}
+.options:has(.advanced[open]){position:static}
+@media(max-width:1100px){.report dl{grid-template-columns:1fr 1fr}.report dd:nth-child(4n+2){margin-right:0}}
+</style></head>
+<body>
+<svg xmlns="http://www.w3.org/2000/svg" aria-hidden="true" style="position:absolute;width:0;height:0">
+<symbol id="shield" viewBox="0 0 24 24"><path d="M12 3l8 3v5c0 5-3 8-8 10-5-2-8-5-8-10V6z"/><path d="m8.5 11.5 2.5 2.6 4.8-5"/></symbol>
+<symbol id="arrow" viewBox="0 0 24 24"><path d="M3 12h18m-7-7 7 7-7 7"/></symbol>
+<symbol id="swap" viewBox="0 0 24 24"><path d="M3 7h17l-4-4m5 14H4l4 4"/></symbol>
+<symbol id="resetIcon" viewBox="0 0 24 24"><path d="M4 4v6h6M4 10a8 8 0 1 1 1 7"/></symbol>
+<symbol id="upload" viewBox="0 0 24 24"><path d="M4 14v5a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-5M12 16V3m-5 5 5-5 5 5"/></symbol>
+<symbol id="down" viewBox="0 0 24 24"><path d="M4 16v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3M12 3v13m-5-5 5 5 5-5"/></symbol>
+<symbol id="add" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+<symbol id="close" viewBox="0 0 24 24"><path d="M6 6l12 12M6 18 18 6"/></symbol>
+<symbol id="expand" viewBox="0 0 24 24"><path d="M8 4H4v4m0 8v4h4M16 4h4v4m0 8v4h-4"/><rect x="9" y="6" width="6" height="12" rx="1"/></symbol>
+</svg>
+<header class="wrap top bar">
+ <div class="row brand"><svg viewBox="0 0 42 42" aria-hidden="true"><rect x="1" y="1" width="40" height="40" rx="12" fill="#115c4d" stroke="none"/><path d="M13 10H8v22h5m16-22h5v22h-5" stroke="#a6debe" stroke-width="1.9"/><rect x="15" y="8" width="12" height="26" rx="2" fill="#ecf8ed" stroke="none"/><circle cx="21" cy="16" r="3.4" stroke="none" fill="#e39a49"/><path d="M15 28l4-6 3 3 5-5v11H15Z" fill="#5fa389" stroke="none"/></svg><h1>散焦扩图</h1></div>
+ <div class="row"><span class="privacy row"><svg><use href="#shield"/></svg>本机处理，无需上传</span><button class="plain" id="guide">使用说明</button></div>
+</header>
+<main class="wrap">
+<section class="panel preview">
+ <div class="bar"><div class="row"><h2>效果预览</h2><span id="badge" class="chip">示例图</span></div><div class="switch" role="group" aria-label="预览内容"><button id="before" aria-pressed="false">原图</button><button id="after" aria-pressed="true">扩图</button></div></div>
+ <div id="stage"><canvas id="art" aria-label="原图或扩图预览"></canvas><img id="finished" hidden alt="输出 PNG 预览"><div id="previewError" class="fail" hidden></div></div>
+ <div class="bar dim"><div class="row"><span>原图</span><b id="srcDim">—</b><svg><use href="#arrow"/></svg><span>输出</span><b id="outDim">—</b></div><span id="zoom"></span></div>
+ <details id="details" class="advanced report">
+  <summary>散焦参数与输出详情</summary>
+  <dl id="metrics"></dl>
+  <p class="hint">光学指标按实际输出尺寸计算。组合核与能量半径采用连续模型，含重建的标准差为估算值。处理完成后可查看实际离散核和编码方式。</p>
+ </details>
+</section>
+<aside class="panel options">
+ <div class="bar head"><h2>扩图设置</h2><button id="reset" class="plain"><svg><use href="#resetIcon"/></svg>重置</button></div>
+ <fieldset id="controls">
+  <div class="field">
+   <div class="bar"><span class="heading">参考分辨率</span><span class="value" id="ratio"></span></div>
+   <div class="size"><input id="rw" type="number" min="1" max="1000000" aria-label="参考宽度" inputmode="numeric" required><button id="flip" class="icon" title="交换宽高" aria-label="交换宽高"><svg><use href="#swap"/></svg></button><input id="rh" type="number" min="1" max="1000000" aria-label="参考高度" inputmode="numeric" required></div>
+   <div class="preset"><button data-size="1920,1080">16:9</button><button data-size="1080,1920">9:16</button><button data-size="1600,1200">4:3</button><button data-size="1080,1080">1:1</button></div>
+   <p class="hint">只取宽高比，中心原图始终保留原尺寸。</p>
+  </div>
+  <div class="field"><label class="heading" for="exact">画布尺寸</label><select id="exact"><option value="exact">精确匹配比例</option><option value="one">只扩一个方向</option></select><p class="hint" id="modeHint"></p></div>
+  <div class="field"><div class="bar"><label class="heading" for="frac">散焦半径</label><span id="radius" class="value"></span></div>
+  <input type="range" id="frac" min="1" max="12" step="0.5"><div class="bar range-caption"><span>保留轮廓</span><span id="radiusPx"></span><span>柔化细节</span></div></div>
+  <label class="tick"><input type="checkbox" id="high"><span><strong>以 16 位输出</strong> <span class="chip">渐变推荐</span><span class="hint">保留更细腻的背景渐变。关闭时跟随原图位深，16 位 PNG 仍以 16 位导出。</span></span></label>
+  <details class="advanced">
+   <summary>色彩、量化与内存</summary>
+   <label class="field bar" for="soft"><strong>光圈柔化 σ / R</strong><span class="value" id="softVal"></span></label>
+   <input id="soft" type="range" min="0.01" max="1" step="0.01">
+   <label class="setting"><input id="approx" type="checkbox"><span>允许背景近似色彩<p class="hint">默认严格。若遇到不支持的复杂 ICC 或传递函数，勾选后允许用 sRGB 曲线近似，并在队列中标明。</p></span></label>
+   <label class="setting"><input id="tagSRGB" type="checkbox"><span>给无标记 PNG 写入 sRGB 标记</span></label>
+   <label class="setting"><input id="dither" type="checkbox"><span>仅对 8 位背景轻微抖动<p class="hint">使用固定坐标的有序抖动。中心原片和透明度不变。</p></span></label>
+   <label for="memory" class="heading">工作内存预算</label>
+   <select id="memory"><option value="256">256 MiB</option><option value="512">512 MiB</option><option value="1024" selected>1 GiB</option><option value="2048">2 GiB</option><option value="4096">4 GiB</option></select>
+   <p class="hint">按估算峰值选择分块，每次处理一张。已完成的文件占用部分预算，浏览器额外开销另计。</p>
+  </details>
+ </fieldset>
+ <div class="actions">
+  <button class="primary" id="start"><svg><use href="#expand"/></svg><span id="startText">开始处理</span></button>
+  <button id="saveAll" class="secondary" hidden><svg><use href="#down"/></svg><span id="saveText"></span></button>
+  <progress id="progress" value="0" max="1" hidden></progress>
+  <p class="hint" id="message" role="status" aria-live="polite">PNG 无损压缩 · 导出前逐像素校验</p>
+ </div>
+</aside>
+<section class="panel queue">
+ <div class="bar"><div class="row"><h2>图片队列</h2><span class="chip" id="count">0</span></div><button class="plain" id="clear" hidden>清空</button></div>
+ <div class="drop"><div class="row"><span class="inbox"><svg><use href="#upload"/></svg></span><div><strong>拖入图片或文件夹</strong><p class="hint">支持静态 PNG、JPEG 和 WebP</p></div></div>
+ <div class="row"><button id="pick" class="outline"><svg><use href="#add"/></svg>选择图片</button><button id="folder" class="outline">选择文件夹</button></div></div>
+ <input type="file" id="fileInput" accept="image/png,image/jpeg,image/webp,.jfif" multiple hidden><input type="file" id="folderInput" webkitdirectory multiple hidden>
+ <div id="list"></div>
+</section>
+</main>
+<div id="veil" hidden>松开以添加到队列</div>
+<dialog id="help"><div class="bar"><h2>使用说明</h2><button class="icon" aria-label="关闭" id="closeGuide"><svg><use href="#close"/></svg></button></div>
+ <h3>1　选择文件</h3><p>可多选图片、选择整个文件夹，或把它们直接拖到页面。支持静态 PNG、JPEG、WebP。文件不会上传，关闭页面前请保存结果。</p>
+ <h3>2　调整比例和散焦</h3><p>参考分辨率只提供比例。精确模式采用能容纳原图的最小整数画布，必要时另一方向也会补少量像素。只扩一个方向时按最接近的整数取整，比例可能略有偏差。两侧余量为奇数时，右边或下边多 1 像素。</p>
+ <p>预览使用浏览器缩小的 sRGB 图，HDR、ICC 和透明边缘以最终文件为准。导出时按全分辨率计算，背景等比放大，按色彩标记解码后用三次 B 样条和柔边圆形光圈处理，再居中裁切。相同比例时仅重新编码。</p>
+ <h3>3　校验与保存</h3><p>点击开始处理。每张输出均可单独下载，也可一起保存为 ZIP。调整参数会重新生成预览，并清除旧参数的导出结果。</p>
+ <p>PNG 优先使用 cICP，其次为 ICC、sRGB、gAMA。PQ 以显示光混合，HLG 以场景光混合。无传递标记的普通图像按 sRGB 处理，默认不添加标记。扩图后去除原 cLLI 统计。JPEG、WebP 使用浏览器解码的 sRGB 像素。保留原图透明度，只清零完全透明像素里的 RGB。输出剔除 EXIF、文字、缩略图等，不会消除可见像素中嵌入的水印。</p>
+</dialog>
+<script type="text/plain" id="worker">(()=>{
+'use strict';
+// src/binary.js
+const __unit0=(()=>{
+const U8=Uint8Array;
+const sig = U8.of(137,80,78,71,13,10,26,10);
+const ascii = (a,i,n) => String.fromCharCode(...a.subarray(i,i+n));
+const tag = s => U8.from(s, ch=>ch.charCodeAt(0));
+const dv = b => new DataView(b.buffer,b.byteOffset,b.length);
+const be32 = n => U8.of(n>>>24,n>>>16,n>>>8,n);
+function join(arr) {
+  const b = new U8(arr.reduce((n,x)=>n+x.length,0));
+  let i=0; for (const a of arr) {b.set(a,i); i+=a.length;}
+  return b;
+}
+function check(ok,msg) {if (!ok) throw new Error(msg);}
+const ct = Uint32Array.from({length:256},(_,n)=>{
+  for(let i=0;i<8;++i) n=(n>>>1)^((n&1)?0xedb88320:0); return n;
+});
+function crc(b,start=0,end=b.length) {
+  let v=-1;
+  for(let i=start;i<end;i++) v=(v>>>8)^ct[(v^b[i])&255];
+  return (v^-1)>>>0;
+}
+function chunk(t,b) {
+  const c=new U8(b.length+12);
+  c.set(be32(b.length)); c.set(tag(t),4); c.set(b,8);
+  c.set(be32(crc(c,4,c.length-4)),c.length-4); return c;
+}
+function paeth(a,b,c) {
+  const u=Math.abs(b-c),v=Math.abs(a-c),z=Math.abs(a+b-2*c);
+  return u<=v&&u<=z?a:v<=z?b:c;
+}
+
+return {sig,ascii,dv,be32,join,check,crc,chunk,paeth};
+})();
+// src/geometry.js
+const __unit1=(()=>{
+const { check }=__unit0;
+function gcd(a,b){while(b){const m=a%b;a=b;b=m;}return a;}
+function dimensions(w,h) {
+  check(Number.isSafeInteger(w)&&Number.isSafeInteger(h)&&w>0&&h>0,'尺寸无效');
+  check(w*h<=120000000 && w<=250000 && h<=250000,
+    '图像或扩展画布过大。请检查参考比例，或改用只扩一边的模式。');
+}
+function geometry(w,h,c) {
+  dimensions(w,h);
+  const a=c.rw,b=c.rh;
+  check([a,b].every(v=>Number.isSafeInteger(v)&&v>0&&v<=1000000),'请填写 1 至 1000000 的整数比例');
+  check(c.frac>=0.001&&c.frac<=0.25&&c.soft>=0.01&&c.soft<=1,'散焦参数超出范围');
+  const d=gcd(a,b), p=a/d,q=b/d;
+  const k=Math.max(Math.ceil(w/p),Math.ceil(h/q));
+  const W=c.exact?k*p:Math.max(w,Math.round(h*p/q));
+  const H=c.exact?k*q:Math.max(h,Math.round(w*q/p));
+  dimensions(W,H);
+  const left=Math.floor((W-w)/2),top=Math.floor((H-h)/2);
+  const scale=Math.max(W/w,H/h);
+  const R=c.frac*Math.min(W,H);
+  return {w,h,W,H,p,q,left,top,right:W-w-left,bottom:H-h-top,scale,R,sigma:R*c.soft};
+}
+
+return {gcd,dimensions,geometry};
+})();
+// src/optics/integrate.js
+const __unit2=(()=>{
+// 对光滑区间作 16 点 Gauss–Legendre 积分。用于小半径光圈、连续参考核和能量半径。
+const nodes=[.09501250983763744,.2816035507792589,.4580167776572274,.6178762444026438,
+  .755404408355003,.8656312023878318,.9445750230732326,.9894009349916499];
+const weights=[.1894506104550685,.1826034150449236,.16915651939500254,.14959598881657674,
+  .12462897125553387,.09515851168249278,.06225352393864789,.027152459411754096];
+
+function integrate(fn,a,b,pieces=1){
+  if(a>=b)return 0;
+  const half=(b-a)/(2*pieces);
+  let sum=0;
+  for(let k=0;k<pieces;k++){
+    const mid=a+(2*k+1)*half;
+    for(let j=0;j<8;j++){
+      const h=nodes[j]*half;
+      sum+=weights[j]*(fn(mid-h)+fn(mid+h));
+    }
+  }
+  return half*sum;
+}
+function density(x){return Math.exp(-.5*x*x)/Math.sqrt(2*Math.PI);}
+function normal(x){
+  if(x>8.5)return 1;
+  if(x< -8.5)return 0;
+  let term=x,sum=x;
+  for(let i=3;i<401;i+=2){
+    term*=x*x/i;const next=sum+term;if(next===sum)break;sum=next;
+  }
+  return Math.min(1,Math.max(0,.5+sum*density(x)));
+}
+
+// 在同一次像素积分中处理 D_R * G_σ。对圆盘的竖直弦使用高斯 CDF 原函数，
+// 水平坐标作 u=R sin θ 代换，避免端点平方根奇异性。
+function combinedCell(R,sigma,x,y,pieces=8){
+  const F=z=>z*normal(z/sigma)+sigma*density(z/sigma);
+  const f=t=>{
+    const u=R*Math.sin(t),h=R*Math.cos(t);
+    const horizontal=normal((x+.5-u)/sigma)-normal((x-.5-u)/sigma);
+    const vertical=F(y+.5+h)-F(y+.5-h)-F(y-.5+h)+F(y-.5-h);
+    return h*horizontal*Math.max(0,vertical);
+  };
+  const cuts=[-Math.PI/2,Math.PI/2];
+  for(const delta of [-6,-2,0,2,6])for(const k of [-.5,.5]){
+    const x0=(x+k+delta*sigma)/R,y0=Math.abs(y+k+delta*sigma)/R;
+    if(Math.abs(x0)<1)cuts.push(Math.asin(x0));
+    if(y0<1)cuts.push(Math.acos(y0),-Math.acos(y0));
+  }
+  cuts.sort((a,b)=>a-b);
+  let val=0;
+  for(let i=1;i<cuts.length;i++){
+    const n=Math.ceil(pieces*(cuts[i]-cuts[i-1])/Math.PI);
+    if(n)val+=integrate(f,cuts[i-1],cuts[i],n);
+  }
+  return val/(Math.PI*R*R);
+}
+
+// 标准差为 soft 的二维高斯偏移服从 Rayleigh 径向分布。给定偏移时，
+// 包围能量等于单位光圈与测量圆相交面积的比例。此处半径均以 R 为单位。
+function energy(radius,soft){
+  if(radius<=0)return 0;
+  const cap=Math.min(1,radius*radius),start=Math.min(9,Math.abs(1-radius)/soft);
+  const end=Math.min(9,(1+radius)/soft),cos=x=>Math.acos(Math.max(-1,Math.min(1,x)));
+  const densityAt=z=>{
+    const s=z*soft,rr=radius*radius,ss=s*s;
+    const a=cos((ss+1-rr)/(2*s)),b=cos((ss+rr-1)/(2*s*radius));
+    const area=a+rr*b-s*Math.sin(a);
+    return z*Math.exp(-z*z/2)*area/Math.PI;
+  };
+  return cap*(-Math.expm1(-start*start/2))+integrate(densityAt,start,end,12);
+}
+function energyRadius(soft,f=.8){
+  let a=0,b=1+9*soft;
+  for(let i=0;i<36;i++){
+    const m=(a+b)*.5;
+    if(energy(m,soft)<f)a=m;else b=m;
+  }
+  return (a+b)*.5;
+}
+
+return {integrate,combinedCell,energy,energyRadius};
+})();
+// src/optics/kernel.js
+const __unit3=(()=>{
+const { check }=__unit0;
+const { combinedCell, energyRadius }=__unit2;
+
+function segment(theta){
+  if(theta>.1)return theta-Math.sin(theta);
+  const q=theta*theta;
+  return theta*q*(1/6-q*(1/120-q*(1/5040-q*(1/362880-q/39916800))));
+}
+function height(R,x){return Math.sqrt(Math.max(0,(R-x)*(R+x)));}
+
+// 仅计算穿过圆周的格子。曲边梯形 = 直边梯形 + 弓形；使用单位圆弦长求圆心角。
+function diskCell(R,x,y){
+  x=Math.abs(x);y=Math.abs(y);
+  const l=Math.max(0,x-.5),r=x+.5,a=Math.max(0,y-.5),b=Math.min(R,y+.5);
+  if(l*l+a*a>=R*R)return 0;
+  if(r*r+(y+.5)**2<=R*R)return 1;
+  const u=Math.min(b,Math.max(a,height(R,r))),v=Math.min(b,Math.max(a,height(R,l)));
+  const p=height(R,u),q=height(R,v);
+  const angle=2*Math.asin(Math.min(1,.5*Math.hypot((p-q)/R,(v-u)/R)));
+  const area=(u-a)*(r-l)+.5*((p-l)+(q-l))*(v-u)+.5*R*R*segment(angle);
+  return area*(x===0?2:1)*(y===0?2:1);
+}
+
+// 将每行由外到内分解为若干常权重弦段。完整内部区间只发射一次。
+function aperture(R,sigma=0){
+  check(Number.isFinite(R)&&R>0,'无效光圈半径');
+  const combined=sigma>0,d=Math.max(0,Math.ceil(R+8*sigma-.5));
+  const rows=[];
+  let mass=0,correction=0,cells=0;
+  for(let y=0;y<=d;y++){
+    const ymax=y+.5;
+    const full=combined||ymax>R?-1:Math.floor(height(R,ymax)-.5);
+    const outer=combined?d:Math.max(full,Math.ceil(height(R,Math.max(0,y-.5))-.5));
+    const runs=[];let prev=0;
+    function emit(x,area){
+      const clipped=Math.max(prev,Math.min(1,area));
+      const error=Math.abs(area-clipped);
+      correction=Math.max(correction,error);
+      check(Number.isFinite(area)&&error<=2e-9,'光圈积分超出容差，坐标 '+x+','+y+'，偏差 '+error);
+      const diff=clipped-prev;
+      if(diff>0){
+        mass+=(2*x+1)*(y?2:1)*diff;
+        runs.push([x,diff]);prev=clipped;
+      }
+    }
+    for(let x=outer;x>full;x--){
+      cells++;
+      const value=combined?combinedCell(R,sigma,x,y):diskCell(R,x,y);
+      emit(x,value);
+    }
+    if(full>=0)emit(full,1);
+    rows.push(runs);
+  }
+  const target=combined?1:Math.PI*R*R;
+  check(mass>0&&Math.abs(mass-target)<=target*2e-9,'光圈总面积偏差过大');
+  for(const runs of rows)for(const v of runs)v[1]/=mass;
+  return {d,rows,combined,cells,correction,mass};
+}
+
+function support(R,sigma){
+  const combined=R<=4&&sigma>0&&sigma<=1;
+  const d=Math.max(0,Math.ceil(R+(combined?8*sigma:0)-.5));
+  const g=combined?0:Math.ceil(8*sigma);
+  return {combined,d,g,halo:d+g};
+}
+function makeKernel(R,sigma){
+  const {combined,g,halo}=support(R,sigma);
+  const disk=aperture(R,combined?sigma:0);
+  const weights=new Float64Array(g+1);
+  weights[0]=1;
+  let sum=1;
+  for(let i=1;i<=g;i++){
+    weights[i]=Math.exp(-.5*(i/sigma)**2);
+    sum+=2*weights[i];
+  }
+  let variance=0;
+  for(let i=0;i<=g;i++){weights[i]/=sum;variance+=2*i*i*weights[i];}
+  for(let j=0;j<disk.rows.length;j++)for(const [x,v] of disk.rows[j]){
+    variance+=(j?2:1)*j*j*(2*x+1)*v;
+  }
+  return {...disk,g,weights,halo,variance};
+}
+function opticsStats(geo) {
+  if(geo.W===geo.w&&geo.H===geo.h)return null;
+  const {R,sigma,scale}=geo,variance=R*R/4+sigma*sigma;
+  const {halo,combined}=support(R,sigma);
+  return {R,sigma,variance,effective:Math.sqrt(variance),support:halo,combined,
+    total:Math.sqrt(variance+scale*scale/3),ee80:R*energyRadius(sigma/R)};
+}
+
+return {diskCell,aperture,support,makeKernel,opticsStats};
+})();
+// src/memory.js
+const __unit4=(()=>{
+const { check }=__unit0;
+const { support }=__unit3;
+
+const MiB=1024**2;
+function memoryLimit(c){
+  const mib=c.memory??1024;
+  check(Number.isFinite(mib)&&mib>=32&&mib<=16384,'内存预算超出范围');
+  return Math.floor(mib*MiB)-(c.reserved||0);
+}
+function checkInput(bytes,c){
+  check(bytes+16*MiB<memoryLimit(c),'输入文件和已完成的结果超过预算，请先保存并清理队列或增大预算');
+}
+function planMemory(geo,inputMax,max,c,bytes=0,icc=false,complex=false){
+  const {w,h,W,H,R,sigma}=geo;
+  const source=w*h*(inputMax===255?4:8),pixels=W*H*(max===255?4:8);
+  const fixed=bytes+16*MiB+(icc?36*MiB:0);
+  const {d,g,halo}=support(R,sigma);
+  // 分阶段峰值。候选压缩只计数，胜者第二遍压缩才保留分片，最后合并为 PNG。
+  const raw=pixels+H,compressed=Math.ceil(raw*1.04)+1048576;
+  const rowBytes=Math.max(w,h,W)*8;
+  const decode=fixed+source*(c.bitmap?3:1)+rowBytes*4;
+  const encode=fixed+source+pixels+2*compressed+rowBytes*8;
+  const verify=fixed+source+pixels+compressed+rowBytes*4;
+  const limit=memoryLimit(c);
+  function usage(tile){
+    if(W===w&&H===h)return fixed+source+pixels;
+    const bw=Math.min(tile,W),bh=Math.min(tile,H);
+    const n=bw+2*halo,m=bh+2*halo,cols=bw+2*d;
+    const plans=(n+m)*48;
+    const ring=8*cols*(2*g+1),workspace=8*(12*n+6*cols);
+    const planes=8*bw*bh*(complex?4:2);
+    const tables=(inputMax+max+2)*8*4;
+    const cms=complex?w*h*24+64*MiB:0;
+    return fixed+source+pixels+plans+ring+workspace+planes+tables+cms+1024*(d+1);
+  }
+  const manual=c.tile===0?Math.max(W,H):c.tile;
+  if(manual!==undefined)check(Number.isSafeInteger(manual)&&manual>0,'分块尺寸错误');
+  const sizes=manual?[manual]:[1024,512,256,128,64,32,16];
+  let plan;
+  for(const tile of sizes){
+    const render=usage(tile);
+    const peak=Math.max(render,decode,encode,verify);
+    plan={tile,peak,decode,render,encode,verify};
+    if(peak<=limit)return plan;
+  }
+  throw new Error('预计至少需要 '+Math.ceil(plan.peak/MiB)+' MiB 工作内存，可用预算 '+
+    Math.max(0,Math.floor(limit/MiB))+' MiB。请增大预算或先保存并清理队列。');
+}
+
+return {memoryLimit,checkInput,planMemory};
+})();
+// vendor/pako.js
+const __unit5=(()=>{
 /* Pako 1.0.11. The following original zlib modules are packaged for an offline Web Worker.
 (The MIT License)
 
@@ -22,7 +462,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
 */
-export const pako=(()=>{
+const pako=(()=>{
 const modules={
 "zlib/inflate":[function(require,module,exports){
 'use strict';
@@ -6282,3 +6722,1549 @@ module.exports = ZStream;
 
 },{}],
 }; const seen={};function get(id){if(seen[id])return seen[id].exports; const m=seen[id]={exports:{}};const [fn,dep]=modules[id];fn(name=>get(dep[name]),m,m.exports);return m.exports;}return {Deflate:get("deflate").Deflate,inflate:get("zlib/inflate"),ZStream:get("zlib/zstream")};})();
+
+return {pako};
+})();
+// src/png/inflate.js
+const __unit6=(()=>{
+const { pako }=__unit5;
+const { check, join }=__unit0;
+
+// 只接受一个完整的 RFC 1950 数据流。用底层流状态核对 Adler-32、输入余量和结束标志。
+function inflateChunks(parts,limit,accept) {
+  const api=pako.inflate,s=new pako.ZStream();
+  check(api.inflateInit2(s,15)===0,'无法初始化 zlib');
+  const block=new Uint8Array(65536);
+  let length=0,ended=false;
+  try{
+    for(const bytes of parts){
+      if(!bytes.length)continue;
+      check(!ended,'zlib 尾随数据');
+      s.input=bytes;s.next_in=0;s.avail_in=bytes.length;
+      for(;;){
+        s.output=block;s.next_out=0;s.avail_out=block.length;
+        const prior=s.avail_in;
+        const rc=api.inflate(s,0);
+        check(rc===0||rc===1||rc===-5,'zlib 无效或校验失败 '+(s.msg||rc));
+        length+=s.next_out;
+        check(length<=limit,'zlib 解压超过预期长度');
+        if(s.next_out)accept(block.subarray(0,s.next_out));
+        if(rc===1){ check(!s.avail_in,'zlib 尾随数据');ended=true;break; }
+        if(!s.avail_in&&s.avail_out)break;
+        check(prior!==s.avail_in||s.next_out,'zlib 解压停滞');
+      }
+    }
+    check(ended,'zlib 数据流被截断');
+    return length;
+  }finally{api.inflateEnd(s);}
+}
+function unpackProfile(chunk){
+  const chunks=[];
+  inflateChunks([chunk.subarray(chunk.indexOf(0)+2)],16*1024*1024,b=>chunks.push(b.slice()));
+  return join(chunks);
+}
+
+return {inflateChunks,unpackProfile};
+})();
+// src/color/icc.js
+const __unit7=(()=>{
+const { ascii, check, dv }=__unit0;
+
+// ICC.1:2022 §§7, 10. 仅用经验证的矩阵 + 通道曲线或灰度 TRC 走直接卷积。
+function parseCurve(tag) {
+  const v=dv(tag),kind=ascii(tag,0,4);
+  check(tag.length>=12&&v.getUint32(4)===0,'ICC TRC 头无效');
+  if(kind==='curv'){
+    const n=v.getUint32(8);
+    check(n<=1_048_576&&tag.length>=12+2*n&&tag.length<16+2*n,'ICC curv 长度错误');
+    if(!n)return x=>x;
+    const at=i=>v.getUint16(12+i*2);
+    if(n===1){
+      const gamma=at(0)/256;
+      check(gamma>0,'ICC gamma 必须为正');
+      return x=>x**gamma;
+    }
+    for(let i=1;i<n;i++)check(at(i)>=at(i-1),'ICC curv 非单调');
+    check(at(n-1)>at(0),'ICC 曲线缺少动态范围');
+    return x=>{
+      const p=x*(n-1),i=Math.max(0,Math.min(n-2,Math.floor(p)));
+      return (at(i)+(p-i)*(at(i+1)-at(i)))/65535;
+    };
+  }
+  check(kind==='para','ICC 曲线类型不受支持');
+  const t=v.getUint16(8),n=[1,3,4,5,7][t];
+  check(n&&v.getUint16(10)===0&&tag.length===12+n*4,'ICC para 参数长度错误');
+  const [g,a,b,c=0,d,e=0,f=0]=Array.from({length:n},(_,j)=>v.getInt32(12+4*j)/65536);
+  check(g>0,'ICC 指数必须为正');
+  if(t===0)return x=>x**g;
+  check(a>0,'ICC 幂函数系数无效');
+  const clip=y=>Math.min(1,Math.max(0,y));
+  if(t<3)return x=>clip(Math.max(0,a*x+b)**g+c);
+  check(d>=0&&d<=1&&c>=0&&a*d+b>=-1e-12,'ICC 分段参数无效');
+  const upper=x=>clip(Math.max(0,a*x+b)**g+e);
+  const lower=x=>clip(c*x+f);
+  // s15Fixed16 系数量化可能带来一两个末位的不连续。仅在容差内修正向下跳变。
+  const floor=lower(d);
+  check(d===0||upper(d)>=floor-2/65536,'ICC 分段曲线在连接点下降');
+  return x=>x<d?lower(x):Math.max(d===0?0:floor,upper(x));
+}
+
+function parseProfile(bytes,gray) {
+  const v=dv(bytes),u=i=>v.getUint32(i);
+  check(bytes.length>=132&&u(0)===bytes.length&&ascii(bytes,36,4)==='acsp','ICC 文件头或长度无效');
+  check(ascii(bytes,16,4)===(gray?'GRAY':'RGB '),'ICC 与 PNG 通道类型不匹配');
+  const count=u(128),start=132+12*count;
+  check(count>0&&count<=4096&&start<=bytes.length,'ICC 标签表长度无效');
+  const entries=new Map(),regions=[];
+  for(let j=132;j<start;j+=12){
+    const name=ascii(bytes,j,4),i=u(j+4),n=u(j+8);
+    check(!entries.has(name)&&i>=start&&!(i%4)&&n>=8&&i+n<=bytes.length,'ICC 标签重复或越界 '+name);
+    entries.set(name,bytes.subarray(i,i+n));regions.push([i,i+n]);
+  }
+  regions.sort((a,b)=>a[0]-b[0]);
+  for(let j=1;j<regions.length;j++){
+    const [s,e]=regions[j-1],[u,w]=regions[j];
+    check(e<=u||s===u&&e===w,'ICC 标签数据重叠');
+  }
+  const complex=[...entries.keys()].some(t=>/^(A2B|B2A|D2B|B2D|A2M|M2A)[0-9]$/.test(t));
+  const profileClass=ascii(bytes,12,4);
+  if(complex||ascii(bytes,20,4)!=='XYZ '||![2,4].includes(bytes[8])||!['mntr','scnr','prtr','spac'].includes(profileClass)){
+    return {complex:true,bytes,gray};
+  }
+  function xyz(name){
+    const tag=entries.get(name);
+    check(tag?.length===20&&ascii(tag,0,4)==='XYZ '&&dv(tag).getUint32(4)===0,'ICC 缺少有效的 '+name);
+    return [8,12,16].map(i=>dv(tag).getInt32(i)/65536);
+  }
+  check(xyz('wtpt')[1]>0,'ICC 白点无效');
+  if(!gray){
+    const [a,b,c]=xyz('rXYZ'),[d,e,f]=xyz('gXYZ'),[g,h,i]=xyz('bXYZ');
+    check(Math.abs(a*(e*i-f*h)-b*(d*i-f*g)+c*(d*h-e*g))>1e-10,'ICC 色彩矩阵不可逆');
+  }
+  const names=gray?['kTRC','kTRC','kTRC']:['rTRC','gTRC','bTRC'];
+  const cache=new Map();
+  return {complex:false,curves:names.map(name=>{
+    const tag=entries.get(name);
+    check(tag,'缺少 ICC '+name);
+    if(!cache.has(tag.byteOffset))cache.set(tag.byteOffset,parseCurve(tag));
+    return cache.get(tag.byteOffset);
+  })};
+}
+
+return {parseProfile};
+})();
+// src/color/transfer.js
+const __unit8=(()=>{
+const { check }=__unit0;
+
+const srgb=x=>x<=0.04045?x/12.92:((x+0.055)/1.055)**2.4;
+
+// ITU-T H.273 §8.2 表 3。分段交点满足函数值与斜率连续，不能混用简写的 0.081 和 1.099。
+function segmented(slope,p,beta){
+  const alpha=1+slope*(1/p-1)*beta,cut=slope*beta;
+  return v=>v<cut?v/slope:((v+(alpha-1))/alpha)**(1/p);
+}
+const bt=segmented(4.5,.45,0.018053968510807807);
+const st240=segmented(4,.45,0.022821585529445);
+const rgb13=segmented(12.92,1/2.4,0.0030412825601275204);
+function pq(v){
+  const t=v**(32/2523);
+  return (Math.max(0,t-3424/4096)/(2413/128-2392/128*t))**(16384/2610);
+}
+function hlg(v){
+  const a=.17883277,b=1-4*a,c=.5-a*Math.log(4*a);
+  return v<=.5?v*v/3:(Math.exp((v-c)/a)+b)/12;
+}
+const curves={
+  1:['BT.709 · 场景光',bt], 4:['Gamma 2.2',x=>x**2.2],5:['Gamma 2.8',x=>x**2.8],
+  6:['SMPTE 170M · 场景光',bt],7:['SMPTE 240M',st240],8:['线性',x=>x],
+  11:['IEC 61966-2-4',bt],13:['sRGB · cICP',rgb13],
+  14:['BT.2020 10 bit · 场景光',bt],15:['BT.2020 12 bit · 场景光',bt],
+  16:['PQ · 显示光',pq],17:['ST 428-1 · 显示光',x=>(52.37/48)*x**2.6],
+  18:['HLG · 场景光',hlg]
+};
+function standard(code){
+  check(Object.hasOwn(curves,code),'不支持的 cICP 传递函数 '+code);
+  return curves[code];
+}
+function normalize(v,max,narrow){
+  return narrow?(v/(max===65535?256:1)-16)/219:v/max;
+}
+function convertSample(v,from,to,narrow){
+  return from===to?v:v*(narrow?256:257);
+}
+function sequenceOK(values,name){
+  for(let i=0;i<values.length;i++){
+    if(!Number.isFinite(values[i]))throw new Error(name+' 含非有限值 '+i);
+    if(i&&values[i]<values[i-1])throw new Error(name+' 非单调 '+i);
+  }
+  check(values.at(-1)>values[0],name+' 动态范围为零');
+}
+function lower(values,t,equalRight){
+  let l=0,r=values.length;
+  while(l<r){
+    const m=(l+r)>>>1;
+    if(values[m]<t||equalRight&&values[m]===t)l=m+1;else r=m;
+  }
+  return l;
+}
+function makeTable(fn,max,outMax,narrow=false){
+  const linear=(v,M)=>{
+    const x=normalize(v,M,narrow);
+    return x<0?-fn(-x):fn(x);
+  };
+  const toLinear=Float64Array.from({length:max+1},(_,i)=>linear(i,max));
+  const thresholds=Float64Array.from({length:outMax},(_,i)=>linear(i+.5,outMax));
+  sequenceOK(toLinear,'输入曲线');sequenceOK(thresholds,'输出阈值');
+  const first=linear(0,outMax),last=linear(outMax,outMax);
+  check(Number.isFinite(first)&&Number.isFinite(last)&&first<=thresholds[0]&&last>=thresholds.at(-1),'曲线端点无效');
+  let flat=false;
+  for(let i=1;i<outMax;i++)if(thresholds[i]===thresholds[i-1]){flat=true;break;}
+  function encode(t,delta=0){
+    if(!Number.isFinite(t))throw new Error('反预乘或色彩变换得到非有限值');
+    // 限于可表示的整个信号域，保留窄范围的超黑和超白。平台等值取可选区间中点。
+    t=Math.max(first,Math.min(last,t));
+    let j=lower(thresholds,t,true);
+    if(flat&&j>0&&thresholds[j-1]===t){
+      const start=lower(thresholds,t,false);
+      if(j-start>1)return Math.round((start+j)*.5);
+    }
+    if(delta>0&&j<outMax&&t>=linear(j+.5-delta,outMax))j++;
+    else if(delta<0&&j>0&&t<linear(j-.5-delta,outMax))j--;
+    return j;
+  }
+  return {toLinear,thresholds,encode};
+}
+function channelTables(curves,from,to,narrow){
+  const unique=[],seen=new Map();
+  return curves.map(fn=>{
+    if(seen.has(fn))return seen.get(fn);
+    const tab=makeTable(fn,from,to,narrow);
+    const same=unique.find(a=>a.toLinear.every((x,i)=>x===tab.toLinear[i])&&
+      a.thresholds.every((x,i)=>x===tab.thresholds[i]));
+    if(!same)unique.push(tab);
+    seen.set(fn,same||tab);
+    return same||tab;
+  });
+}
+
+return {srgb,standard,normalize,convertSample,sequenceOK,makeTable,channelTables};
+})();
+// src/color/cms.js
+const __unit9=(()=>{
+const { check }=__unit0;
+
+// 可选的 Little CMS 2 单文件构建。入口只存在于当前 Worker，绝不下载外部模块。
+async function openCMS(profile){
+  const factory=globalThis.defocusLittleCMS;
+  check(factory,'此 ICC 需要支持 Little CMS 的构建，或在高级设置中显式允许近似');
+  const m=await factory();
+  const ptr=m._malloc(profile.bytes.length);
+  check(ptr,'ICC 引擎内存不足');
+  let ok;
+  try{
+    m.HEAPU8.set(profile.bytes,ptr);
+    ok=m._df_open(ptr,profile.bytes.length,Number(profile.gray));
+  }finally{m._free(ptr);}
+  check(ok,'Little CMS 无法建立双向 XYZ 变换');
+  const size=4096,offset=m._df_buffer()/8;
+  function batch(count,feed,take,reverse){
+    for(let j=0;j<count;j+=size){
+      const n=Math.min(count-j,size),step=profile.gray?1:3;
+      const buf=m.HEAPF64.subarray(offset,offset+3*n);
+      feed(buf,j,n,reverse?3:step);
+      m._df_transform(n,Number(reverse));
+      const result=m.HEAPF64.subarray(offset,offset+n*(reverse?step:3));
+      for(let k=0;k<result.length;k++)check(Number.isFinite(result[k]),'ICC 变换非有限值');
+      take(result,j,n,reverse?step:3);
+    }
+  }
+  return {
+    input(im){
+      const xyz=new Float64Array(im.w*im.h*3);
+      batch(im.w*im.h,(buf,j,n,s)=>{
+        for(let i=0;i<n;i++)for(let k=0;k<s;k++)buf[i*s+k]=im.data[4*(i+j)+k]/im.max;
+      },(buf,j)=>xyz.set(buf,3*j),false);
+      return xyz;
+    },
+    output(planes,alpha,save){
+      batch(planes[0].length,(buf,j,n)=>{
+        for(let i=0;i<n;i++){
+          const a=alpha?alpha[i+j]:1;
+          for(let k=0;k<3;k++)buf[i*3+k]=a>0?planes[k][i+j]/a:0;
+        }
+      },(buf,j,n,s)=>{
+        for(let i=0;i<n;i++)for(let k=0;k<3;k++)save(i+j,k,buf[i*s+(s===1?0:k)]);
+      },true);
+    },
+    close(){m._df_close();}
+  };
+}
+
+return {openCMS};
+})();
+// src/color/policy.js
+const __unit10=(()=>{
+const { check, dv }=__unit0;
+const { unpackProfile }=__unit6;
+const { parseProfile }=__unit7;
+const { srgb, standard, channelTables }=__unit8;
+const { openCMS }=__unit9;
+
+const srgbXY=[31270,32900,64000,33000,30000,60000,15000,6000];
+function colorPlan(im,c,changed,notes){
+  const m=Object.fromEntries(im.color),out=[];
+  const narrow=m.cICP?.[3]===0;
+  let profile;
+  if(m.iCCP){
+    // 无论是否使用 ICC，结构和完整 zlib 流都要先校验。
+    const bytes=unpackProfile(m.iCCP);
+    profile=parseProfile(bytes,im.gray);
+  }
+  const mismatch=m.sRGB&&(m.gAMA&&dv(m.gAMA).getUint32(0)!==45455||
+    m.cHRM&&srgbXY.some((n,i)=>dv(m.cHRM).getUint32(4*i)!==n));
+  if(mismatch)notes.push('已去掉与 sRGB 冲突的低优先级色彩提示');
+  if(m.sRGB&&m.iCCP)notes.push('ICC 优先，已去掉重复的 sRGB 声明');
+  for(const [t,v] of im.color){
+    if(t==='sRGB'&&m.iCCP)continue;
+    if((t==='cHRM'||t==='gAMA')&&mismatch)continue;
+    if(t==='cLLI'&&changed){notes.push('扩图后移除旧 cLLI 亮度统计');continue;}
+    if(t==='mDCV'&&(!m.cICP||![16,18].includes(m.cICP[1])||dv(v).getUint32(16)<dv(v).getUint32(20)))continue;
+    out.push([t,v]);
+  }
+  let name,fn=srgb,curves=null,cms=null,level='A';
+  if(!m.cICP&&!m.iCCP&&!m.sRGB&&!m.gAMA){
+    if(m.cHRM&&!srgbXY.every((n,i)=>dv(m.cHRM).getUint32(4*i)===n)){
+      if(changed&&!c.approx)throw new Error('仅有非 sRGB 原色，缺少传递曲线。可显式允许近似。');
+      if(changed)level='C';
+    }
+    if(c.tagSRGB&&level!=='C'&&(!m.cHRM||srgbXY.every((n,i)=>dv(m.cHRM).getUint32(4*i)===n))){
+      out.push(['sRGB',Uint8Array.of(0)]);notes.push('无传递标记，已按 sRGB 写入标记');
+    }else notes.push(changed?'无传递标记，假定 sRGB，不新增标记':'未新增色彩标记');
+    name='sRGB 假设';
+  }
+  if(!changed)return {narrow,color:out,name:'原样本直通',level:'直通'};
+  try{
+    if(m.cICP)[name,fn]=standard(m.cICP[1]);
+    else if(profile){
+      if(profile.complex){
+        cms=true;level='B';name='ICC ↔ XYZ D50';
+      }else{
+        curves=profile.curves;name=im.gray?'ICC 灰度':'ICC 矩阵 + TRC';
+      }
+    }else if(m.sRGB)name='sRGB';
+    else if(m.gAMA){
+      const gamma=dv(m.gAMA).getUint32(0)/100000;
+      fn=x=>x**(1/gamma);name='gAMA '+gamma;
+    }
+  }catch(e){
+    if(!c.approx)throw e;
+    level='C';name='sRGB 近似';notes.push(e.message+'，背景采用 sRGB 近似');
+  }
+  return {name,level,curves:curves||[fn,fn,fn],narrow,color:out,cms,profile};
+}
+
+async function prepareColor(plan,im,max,c,notes){
+  if(plan.cms){
+    try{
+      const cms=await openCMS(plan.profile);
+      return {cms,tabs:null};
+    }catch(e){
+      if(!c.approx)throw e;
+      plan.level='C';plan.name='sRGB 近似';plan.cms=false;
+      notes.push(e.message+'，已允许对背景使用 sRGB 近似');
+    }
+  }
+  const tabs=channelTables(plan.curves,im.max,max,plan.narrow);
+  check(tabs.length===3,'缺少颜色通道');
+  return {tabs,cms:null};
+}
+
+return {colorPlan,prepareColor};
+})();
+// src/optics/map.js
+const __unit11=(()=>{
+const F64=Float64Array;
+// 非负三次 B 样条重建，避免强反差的锐化振铃。镜像延拓的是原片边界，
+// 不是裁后的画布边界。坐标始终使用像素中心，不对缩放倍数取整。
+function mapAxis(n,N,start,len,scale) {
+  const idx=new Int32Array(len*4), wt=new F64(len*4);
+  for(let i=0;i<len;i++){
+    const x=(start+i+.5-N/2)/scale+n/2-.5,f=Math.floor(x),t=x-f,j=4*i;
+    for(let k=0;k<4;k++){
+      const a=((f+k-1)%(2*n)+2*n)%(2*n);
+      idx[j+k]=a<n?a:2*n-1-a;
+    }
+    const t2=t*t,t3=t2*t;
+    wt[j]=(1-t)**3/6;wt[j+1]=(4-6*t2+3*t3)/6;
+    wt[j+2]=(1+3*t+3*t2-3*t3)/6;wt[j+3]=t3/6;
+  }
+  return {idx,wt};
+}
+
+return {mapAxis};
+})();
+// src/optics/plane.js
+const __unit12=(()=>{
+const { mapAxis }=__unit11;
+
+function makeBlockPlan(im,geo,block,kernel){
+  const {x,y,bw,bh}=block,{g,d,halo}=kernel;
+  const cols=bw+2*d,n=cols+2*g,m=bh+2*halo;
+  return {...block,cols,n,m,kernel,
+    xc:mapAxis(im.w,geo.W,x-halo,n,geo.scale),
+    yc:mapAxis(im.h,geo.H,y-halo,m,geo.scale)};
+}
+
+// Neumaier 双分量局部前缀和。高位差为 0 时，低位仍能保留亮区旁的 PQ 阴影。
+function prefixPair(line,hi,lo){
+  let s=0,c=0;
+  for(let i=0;i<line.length;i++){
+    const v=line[i],t=s+v;
+    c+=Math.abs(s)>=Math.abs(v)?(s-t)+v:(v-t)+s;
+    s=t;hi[i+1]=s;lo[i+1]=c;
+  }
+}
+function plane(im,plan,c,lin,xyz=null){
+  const {w,data,max,opaque}=im;
+  const {bw,bh,cols,n,m,xc,yc,kernel}=plan;
+  const {g,weights,rows,d}=kernel;
+  const a=xc.idx,b=xc.wt,cache=new Map();
+  function sampleRow(yy){
+    if(cache.has(yy))return cache.get(yy);
+    let row;
+    if(cache.size>=6){
+      const key=cache.keys().next().value;
+      row=cache.get(key);cache.delete(key);
+    }else row=new Float64Array(n);
+    const base=yy*w*4;
+    for(let i=0;i<n;i++){
+      let v=0;
+      for(let k=i*4;k<i*4+4;k++){
+        const p=base+4*a[k];
+        const alpha=opaque?1:data[p+3]/max;
+        const value=c===3?alpha:alpha*(xyz?xyz[3*(p/4)+c]:lin[data[p+c]]);
+        v+=value*b[k];
+      }
+      row[i]=v;
+    }
+    cache.set(yy,row);return row;
+  }
+  const count=2*g+1,ring=new Float64Array(cols*count),tmp=new Float64Array(n);
+  const line=new Float64Array(cols),hi=new Float64Array(cols+1),lo=new Float64Array(cols+1);
+  const out=new Float64Array(bw*bh);
+  for(let j=0;j<m;j++){
+    tmp.fill(0);
+    for(let k=j*4;k<j*4+4;k++){
+      const row=sampleRow(yc.idx[k]),wt=yc.wt[k];
+      for(let i=0;i<n;i++)tmp[i]+=wt*row[i];
+    }
+    const write=(j%count)*cols;
+    for(let i=0;i<cols;i++)ring[write+i]=tmp[i+g]*weights[0];
+    for(let k=1;k<=g;k++){
+      const z=weights[k];
+      for(let i=0;i<cols;i++)ring[write+i]+=(tmp[i+g-k]+tmp[i+g+k])*z;
+    }
+    if(j<2*g)continue;
+    const center=j-g,t=j-2*g,offset=(center%count)*cols;
+    for(let i=0;i<cols;i++)line[i]=ring[offset+i]*weights[0];
+    for(let k=1;k<=g;k++){
+      const z=weights[k],l=((center-k)%count)*cols,r=((center+k)%count)*cols;
+      for(let i=0;i<cols;i++)line[i]+=(ring[l+i]+ring[r+i])*z;
+    }
+    prefixPair(line,hi,lo);
+    for(let q=Math.max(0,t-2*d),end=Math.min(t,bh-1);q<=end;q++){
+      const spans=rows[Math.abs(t-d-q)],dest=q*bw;
+      for(let k=0;k<spans.length;k++){
+        const s=spans[k],l=d-s[0],r=d+s[0]+1,z=s[1];
+        for(let i=0;i<bw;i++)out[dest+i]+=((hi[i+r]-hi[i+l])+(lo[i+r]-lo[i+l]))*z;
+      }
+    }
+  }
+  return out;
+}
+
+return {makeBlockPlan,prefixPair,plane};
+})();
+// src/render.js
+const __unit13=(()=>{
+const { check }=__unit0;
+const { geometry }=__unit1;
+const { colorPlan, prepareColor }=__unit10;
+const { convertSample }=__unit8;
+const { makeKernel, opticsStats }=__unit3;
+const { makeBlockPlan, plane }=__unit12;
+const { planMemory }=__unit4;
+
+// 全局 8×8 Bayer，相邻通道共用位移，不抖动 Alpha。与调度顺序和块边界无关。
+function bayer(x,y){
+  let code=0;
+  for(let b=0;b<3;b++){
+    const i=x>>b&1,j=y>>b&1;
+    code=code*4+((i^j)*2+j);
+  }
+  return ((code+.5)/64-.5)*.75;
+}
+function examine(im){
+  const a=im.data;
+  let gray=true,opaque=true,first=-1;
+  const uniform=[true,true,true];
+  for(let i=0;i<a.length;i+=4){
+    if(a[i+3]!==im.max)opaque=false;
+    if(a[i+3]===0){a[i]=a[i+1]=a[i+2]=0;continue;}
+    if(a[i]!==a[i+1]||a[i]!==a[i+2])gray=false;
+    if(first===-1)first=i;
+    for(let c=0;c<3;c++)if(uniform[c]&&a[first+c]!==a[i+c])uniform[c]=false;
+  }
+  im.opaque=opaque;
+  return {gray,uniform,first};
+}
+function compositeBlock(im,plan,pixels,geo,ctx){
+  const {x,y,bw,bh}=plan,{W}=geo;
+  const {max,tabs,cms,xyz,narrow,fastGray,uniform,first,dither}=ctx;
+  const alpha=im.opaque?null:plane(im,plan,3);
+  const offset=k=>((y+Math.floor(k/bw))*W+x+k%bw)*4;
+  for(let k=0;k<bw*bh;k++){
+    const v=alpha?alpha[k]:1;
+    if(!Number.isFinite(v)||v< -1e-9||v>1+1e-9)throw new Error('Alpha 积分越界');
+    pixels[offset(k)+3]=Math.min(max,Math.max(0,Math.round(max*v)));
+  }
+  const delta=k=>dither?bayer(x+k%bw,y+Math.floor(k/bw)):0;
+  if(cms){
+    const planes=[0,1,2].map(ch=>plane(im,plan,ch,null,xyz));
+    cms.output(planes,alpha,(k,ch,v)=>{
+      const i=offset(k);
+      if(pixels[i+3])pixels[i+ch]=Math.max(0,Math.min(max,Math.round(max*v+delta(k))));
+    });
+    return;
+  }
+  for(let ch=0;ch<(fastGray?1:3);ch++){
+    const tab=tabs[ch];
+    const values=uniform[ch]?null:plane(im,plan,ch,tab.toLinear);
+    const constant=first<0?0:convertSample(im.data[first+ch],im.max,max,narrow);
+    for(let k=0;k<bw*bh;k++){
+      const i=offset(k);
+      if(!pixels[i+3])continue;
+      const value=values?tab.encode(alpha?values[k]/alpha[k]:values[k],delta(k)):constant;
+      if(fastGray)pixels[i]=pixels[i+1]=pixels[i+2]=value;
+      else pixels[i+ch]=value;
+    }
+  }
+}
+async function render(im,c,progress=()=>{}){
+  const geo=geometry(im.w,im.h,c);
+  const {w,h,W,H,left,top,right,bottom,R,sigma}=geo;
+  check(im.data.length===w*h*4,'解码样本数量错误');
+  const notes=[...(im.notes||[])],changed=W!==w||H!==h;
+  const max=c.high?65535:im.max;
+  const policy=colorPlan(im,c,changed,notes);
+  const memory=planMemory(geo,im.max,max,c,c.sourceBytes||0,!!policy.profile,!!policy.cms);
+  const {tile}=memory,features=examine(im);
+  const pixels=new (max===65535?Uint16Array:Uint8Array)(W*H*4);
+  const stats=opticsStats(geo);
+  if(changed){
+    const kernel=makeKernel(R,sigma);
+    stats.discreteVariance=kernel.variance;stats.integralAdjustment=kernel.correction;
+    const {cms,tabs}=await prepareColor(policy,im,max,c,notes);
+    const fastGray=!cms&&features.gray&&tabs[0]===tabs[1]&&tabs[0]===tabs[2];
+    stats.grayPass=fastGray;
+    try{
+      const ctx={...features,fastGray,max,cms,tabs,narrow:policy.narrow,
+        xyz:cms?cms.input(im):null,dither:c.dither&&max===255};
+      const sides=[[0,0,left,H],[left+w,0,right,H],[left,0,w,top],[left,top+h,w,bottom]];
+      let done=0;
+      for(const [sx,sy,sw,sh] of sides){
+        if(!sw||!sh)continue;
+        for(let y=sy;y<sy+sh;y+=tile)for(let x=sx;x<sx+sw;x+=tile){
+          const bw=Math.min(tile,sx+sw-x),bh=Math.min(tile,sy+sh-y);
+          const block=makeBlockPlan(im,geo,{x,y,bw,bh},kernel);
+          compositeBlock(im,block,pixels,geo,ctx);
+          done+=bw*bh;
+          progress('线性光散焦',.05+.44*done/(W*H-w*h));
+        }
+      }
+    }finally{cms?.close();}
+  }
+  for(let y=0;y<h;y++){
+    const from=y*w*4,to=((top+y)*W+left)*4;
+    if(im.max===max)pixels.set(im.data.subarray(from,from+w*4),to);
+    else for(let i=0;i<w*4;i++)pixels[to+i]=convertSample(im.data[from+i],im.max,max,policy.narrow&&i%4!==3);
+  }
+  return {data:pixels,w:W,h:H,max,color:policy.color,gray:im.gray,geo,notes,
+    info:{stats,memory,profile:policy.name,level:policy.level,narrow:policy.narrow}};
+}
+
+return {bayer,render};
+})();
+// src/png/orientation.js
+const __unit14=(()=>{
+const { ascii, dv }=__unit0;
+// 仅解析所需方向。输出使用显示方向的像素，不复制 EXIF。
+function orientation(t) {
+  try {
+    if(ascii(t,0,4)==='Exif') t=t.subarray(6);
+    const v=dv(t),l=ascii(t,0,2)==='II',u=i=>v.getUint16(i,l);
+    if(u(2)!==42)return 1;
+    const p=v.getUint32(4,l);
+    for(let i=p+2;i<p+2+12*u(p);i+=12) {
+      if(u(i)===274&&u(i+2)===3&&v.getUint32(i+4,l)===1){
+        const o=u(i+8);return o>0&&o<=8?o:1;
+      }
+    }
+  }catch{}
+  return 1;
+}
+
+return {orientation};
+})();
+// src/png/structure.js
+const __unit15=(()=>{
+const { check, sig, dv, ascii, crc }=__unit0;
+const { dimensions }=__unit1;
+const { orientation }=__unit14;
+
+const colors = new Set(['cICP','cHRM','gAMA','iCCP','sRGB','mDCV','cLLI']);
+const early = new Set([...colors,'sBIT']);
+const before = new Set(['pHYs','bKGD','tRNS','hIST','sPLT','PLTE']);
+const unique = new Set([...early,...before,'IHDR','eXIf','tIME']);
+unique.delete('sPLT');
+const fixed = {IHDR:13,IEND:0,cICP:4,gAMA:4,cHRM:32,sRGB:1,mDCV:24,cLLI:8,pHYs:9,tIME:7};
+const depths = {0:[1,2,4,8,16],2:[8,16],3:[1,2,4,8],4:[8,16],6:[8,16]};
+const channels = {0:1,2:3,3:1,4:2,6:4};
+
+function readHeader(h) {
+  check(h.length===13,'IHDR 长度错误');
+  const v=dv(h), width=v.getUint32(0),height=v.getUint32(4);
+  dimensions(width,height);
+  const [depth,type,cm,fm,interlace]=h.subarray(8);
+  check(depths[type]?.includes(depth)&&!cm&&!fm&&interlace<=1,'IHDR 色彩类型、位深或编码方式错误');
+  return {width,height,depth,type,interlace,ch:channels[type]};
+}
+
+// PNG 3 §§5, 11. 这里只接受一幅静态图。对冗余数据采用严格的文件边界策略。
+function parsePNG(a) {
+  check(sig.every((v,i)=>a[i]===v),'PNG 文件签名错误');
+  const v=dv(a),meta=Object.create(null),parts=[],seen=new Set(),color=[];
+  let phase='start',header;
+  for(let i=8;i<a.length;){
+    check(i+12<=a.length,'PNG 数据块被截断');
+    const n=v.getUint32(i),t=ascii(a,i+4,4),end=i+8+n;
+    check(/^[A-Za-z]{2}[A-Z][A-Za-z]$/.test(t),'PNG 数据块名称非法');
+    check(n<=0x7fffffff&&end+4<=a.length,t+' 长度超出文件边界');
+    check(crc(a,i+4,end)===v.getUint32(end),t+' CRC 校验失败');
+    const b=a.subarray(i+8,end);
+    i=end+4;
+    check(phase!=='start'||t==='IHDR','IHDR 必须是首块');
+    if(Object.hasOwn(fixed,t))check(n===fixed[t],t+' 长度错误');
+    if(unique.has(t)){
+      check(!seen.has(t),t+' 重复出现');
+      seen.add(t);
+    }
+    if(t==='IHDR'){
+      header=readHeader(b);phase='before';continue;
+    }
+    const {type,depth,ch}=header;
+    if(t==='IDAT'){
+      check(phase==='before'||phase==='data','IDAT 块必须连续');
+      check(type!==3||meta.PLTE,'索引 PNG 缺少 PLTE');
+      phase='data';
+      if(n)parts.push(b);
+      continue;
+    }
+    if(phase==='data')phase='after';
+    if(t==='IEND'){
+      check(phase==='after'&&parts.length,'PNG 缺少有效的 IDAT');
+      check(i===a.length,'IEND 之后含有多余数据');
+      phase='end';break;
+    }
+    if(['acTL','fcTL','fdAT'].includes(t))throw new Error('只处理静态 PNG，请先导出单帧');
+    if(early.has(t))check(phase==='before'&&!meta.PLTE,t+' 必须位于 PLTE 与 IDAT 之前');
+    if(before.has(t))check(phase==='before',t+' 必须位于 IDAT 之前');
+    if(t==='PLTE'){
+      check(type!==0&&type!==4&&n>0&&n<=768&&n%3===0&&(type!==3||n/3<=2**depth),'PLTE 数量或颜色类型错误');
+      check(!meta.tRNS&&!meta.bKGD,'PLTE 顺序错误');
+    }else if(t==='tRNS'){
+      if(type===3)check(meta.PLTE&&n>0&&n<=meta.PLTE.length/3,'tRNS 与调色板不匹配');
+      else{
+        check((type===0||type===2)&&n===2*ch,'tRNS 与色彩类型不匹配');
+        for(let j=0;j<n;j+=2)check(dv(b).getUint16(j)<2**depth,'tRNS 样本越界');
+      }
+    }else if(t==='sBIT'){
+      const limit=type===3?8:depth;
+      check(n===(type===3?3:ch)&&b.every(x=>x>0&&x<=limit),'sBIT 位数错误');
+    }else if(t==='bKGD'){
+      check(type===3?n===1&&b[0]<meta.PLTE?.length/3:n===((type===0||type===4)?2:6),'bKGD 无效');
+    }else if(t==='hIST')check(meta.PLTE&&n===2*meta.PLTE.length/3,'hIST 长度或顺序错误');
+    else if(t==='pHYs')check(b[8]<=1,'pHYs 单位错误');
+    else if(t==='eXIf')check(n>=8&&['II','MM'].includes(ascii(b,0,2)),'eXIf 文件头错误');
+    else if(t==='cICP'){
+      check([1,2,4,5,6,7,8,9,10,11,12,22].includes(b[0]),'cICP 原色编号保留或非法');
+      check(b[1]>=1&&b[1]<=18&&b[1]!==3,'cICP 传递函数编号非法');
+      check(b[2]===0,'PNG cICP 矩阵系数必须为 0');
+      check(b[3]===0||b[3]===1,'cICP 全范围标志必须为 0 或 1');
+      check(b[3]||type===3||depth>=8,'低位深窄范围灰度没有受支持的码值映射');
+    }else if(t==='gAMA')check(dv(b).getUint32(0)>0&&dv(b).getUint32(0)<=0x7fffffff,'gAMA 无效');
+    else if(t==='sRGB')check(b[0]<=3,'sRGB 渲染意图错误');
+    else if(t==='cHRM'){
+      const xy=Array.from({length:8},(_,i)=>dv(b).getUint32(i*4));
+      check(xy.every(v=>v<=0x7fffffff)&&xy[1]!==0,'cHRM 色度坐标错误');
+    }else if(t==='iCCP'){
+      const k=b.indexOf(0);
+      check(k>=1&&k<=79&&k+2<n&&b[k+1]===0,'iCCP 名称或压缩方式错误');
+      const name=b.subarray(0,k);
+      check(name.every((x,j)=>(x>=32&&x<127||x>=161)&&(x!==32||j>0&&j<k-1&&name[j-1]!==32)),'iCCP 名称无效');
+    }else if(!(a[i-n-8]&32))throw new Error('不支持的 PNG 关键块 '+t);
+    if(unique.has(t))meta[t]=b;
+    if(colors.has(t))color.push([t,b]);
+  }
+  check(phase==='end','PNG 缺少 IEND');
+  const orient=meta.eXIf?orientation(meta.eXIf):1,swap=orient>=5;
+  return {...header,orient,color,meta,parts,w:swap?header.height:header.width,h:swap?header.width:header.height};
+}
+
+return {readHeader,parsePNG};
+})();
+// src/png/decode.js
+const __unit16=(()=>{
+const { check, dv, paeth }=__unit0;
+const { inflateChunks }=__unit6;
+const { parsePNG }=__unit15;
+
+const adam7=[[0,0,8,8],[4,0,8,8],[0,4,4,8],[2,0,4,4],[0,2,2,4],[1,0,2,2],[0,1,1,2]];
+
+// 扫描线解码，方向变换直接落到目标坐标。校验模式复用同一行解码器，逐样本对比，不分配第二张图。
+function decodeParsed(p,compare=null){
+  const {w,h,width,height,ch,depth,type,meta,interlace,orient}=p;
+  const pal=meta.PLTE,tr=meta.tRNS,bpp=Math.ceil(ch*depth/8);
+  const max=depth===16?65535:255,mask=(1<<depth)-1;
+  const key=tr&&type!==3?Array.from({length:tr.length/2},(_,j)=>dv(tr).getUint16(2*j)):[];
+  if(compare)check(compare.w===w&&compare.h===h&&compare.max===max,'PNG 回读尺寸或位深不一致');
+  const data=compare?compare.data:new (depth===16?Uint16Array:Uint8Array)(w*h*4);
+  const passes=[];
+  let expected=0;
+  for(const [x,y,dx,dy] of interlace?adam7:[[0,0,1,1]]){
+    if(width<=x||height<=y)continue;
+    const cols=Math.ceil((width-x)/dx),rows=Math.ceil((height-y)/dy);
+    const size=1+Math.ceil(cols*ch*depth/8);
+    expected+=rows*size;
+    passes.push({x,y,dx,dy,size});
+  }
+  let pass=0,filled=0,y,prev,row;
+  function nextPass(){
+    if(pass===passes.length)return;
+    const P=passes[pass];
+    y=P.y;prev=new Uint8Array(P.size);row=new Uint8Array(P.size);
+  }
+  nextPass();
+  function complete(){
+    const P=passes[pass],f=row[0];
+    check(f<=4,'PNG 行滤波类型错误');
+    if(f)for(let i=1;i<row.length;i++){
+      const l=i>bpp?row[i-bpp]:0,u=prev[i],ul=i>bpp?prev[i-bpp]:0;
+      row[i]+=f===1?l:f===2?u:f===3?(l+u)>>1:paeth(l,u,ul);
+    }
+    let bit=8;
+    function sample(){
+      const pos=bit;bit+=depth;
+      if(depth===8)return row[pos>>3];
+      if(depth===16)return row[pos>>3]*256+row[(pos>>3)+1];
+      return (row[pos>>3]>>>(8-depth-(pos&7)))&mask;
+    }
+    for(let x=P.x;x<width;x+=P.dx){
+      let r=sample(),g,b,a=max;
+      if(type===3){
+        check(r*3+2<pal.length,'索引超出 PLTE');
+        a=tr?.[r]??255;g=pal[3*r+1];b=pal[3*r+2];r=pal[3*r];
+      }else if(type===0||type===4){
+        if(type===4)a=sample();else if(r===key[0])a=0;
+        if(depth<8)r*=255/mask;
+        g=b=r;
+      }else{
+        g=sample();b=sample();
+        if(type===6)a=sample();else if(r===key[0]&&g===key[1]&&b===key[2])a=0;
+      }
+      let u=orient>=5?y:x,v=orient>=5?x:y;
+      if(orient===2||orient===3||orient===6||orient===7)u=w-1-u;
+      if(orient===3||orient===4||orient===7||orient===8)v=h-1-v;
+      const i=(v*w+u)*4;
+      if(compare){
+        if(data[i]!==r||data[i+1]!==g||data[i+2]!==b||data[i+3]!==a)throw new Error('PNG 回读像素不一致 ('+u+', '+v+')');
+      }else{data[i]=r;data[i+1]=g;data[i+2]=b;data[i+3]=a;}
+    }
+    [row,prev]=[prev,row];filled=0;y+=P.dy;
+    if(y>=height){pass++;nextPass();}
+  }
+  const n=inflateChunks(p.parts,expected,bytes=>{
+    for(let i=0;i<bytes.length;){
+      const count=Math.min(row.length-filled,bytes.length-i);
+      row.set(bytes.subarray(i,i+count),filled);filled+=count;i+=count;
+      if(filled===row.length)complete();
+    }
+  });
+  check(n===expected&&pass===passes.length,'解压后扫描线长度不匹配');
+  return {data,w,h,max,color:p.color,gray:type===0||type===4,source:'PNG'};
+}
+function readPNG(a,compare=null){return decodeParsed(parsePNG(a),compare);}
+
+return {decodeParsed,readPNG};
+})();
+// src/png/formats.js
+const __unit17=(()=>{
+const { chunk }=__unit0;
+
+function rgbKey(a,i){return ((a[i]<<24)|(a[i+1]<<16)|(a[i+2]<<8)|a[i+3])>>>0;}
+function paletteOrders(im,histogram){
+  const input=[...histogram.keys()],count=input.length,index=new Map(input.map((k,i)=>[k,i]));
+  const adjacency=new Uint32Array(count*count);
+  const a=im.data;
+  function edge(x,y){
+    if(x!==y){adjacency[x*count+y]++;adjacency[y*count+x]++;}
+  }
+  for(let y=0,i=0;y<im.h;y++)for(let x=0;x<im.w;x++,i+=4){
+    const ix=index.get(rgbKey(a,i));
+    if(x)edge(ix,index.get(rgbKey(a,i-4)));
+    if(y)edge(ix,index.get(rgbKey(a,i-4*im.w)));
+  }
+  const luma=k=>.2126*(k>>>24)+.7152*(k>>>16&255)+.0722*(k>>>8&255);
+  const distance=(a,b)=>((a>>>24)-(b>>>24))**2+((a>>>16&255)-(b>>>16&255))**2+
+    ((a>>>8&255)-(b>>>8&255))**2+((a&255)-(b&255))**2;
+  const frequent=input.slice().sort((x,y)=>((x&255)===255)-((y&255)===255)||histogram.get(y)-histogram.get(x)||x-y);
+  function chain(adjacent){
+    const pool=new Set(frequent),keys=[frequent[0]];
+    pool.delete(keys[0]);
+    while(pool.size){
+      let best,score=Infinity;
+      const a=keys.at(-1);
+      for(const b of pool){
+        const d=distance(a,b)-(adjacent?300000*adjacency[index.get(a)*count+index.get(b)]:0);
+        if(d<score){score=d;best=b;}
+      }
+      keys.push(best);pool.delete(best);
+    }
+    return keys;
+  }
+  const variants=[['频率',frequent],['扫描',input],['亮度',input.slice().sort((x,y)=>luma(x)-luma(y)||x-y)],
+    ['邻色',chain(false)],['邻接',chain(true)]];
+  const seen=new Set();
+  return variants.filter(([,keys])=>{
+    const id=keys.join(',');if(seen.has(id))return false;
+    seen.add(id);return true;
+  });
+}
+
+function formats(im){
+  const {data:a,w,max,color}=im,depth=max===65535?16:8;
+  const hist=new Map(),icc=color.some(([k])=>k==='iCCP');
+  const narrow=color.some(([k,v])=>k==='cICP'&&v[3]===0);
+  let opaque=true,gray=true,binary=true,transparentBlack=true,blackInUse=false;
+  let indexed=depth===8,grayDepth=1;
+  for(let i=0;i<a.length;i+=4){
+    const alpha=a[i+3],black=!(a[i]||a[i+1]||a[i+2]);
+    if(alpha!==max)opaque=false;
+    if(alpha!==0&&alpha!==max)binary=false;
+    if(black&&alpha)blackInUse=true;
+    if(!black&&!alpha)transparentBlack=false;
+    if(a[i]!==a[i+1]||a[i]!==a[i+2])gray=false;
+    if(gray&&grayDepth<8&&a[i]!==0&&a[i]!==255)grayDepth=Math.max(grayDepth,a[i]%85===0?2:a[i]%17===0?4:8);
+    if(indexed){
+      const k=rgbKey(a,i);
+      hist.set(k,(hist.get(k)||0)+1);
+      if(hist.size>256)indexed=false;
+    }
+  }
+  if(icc&&!im.gray)gray=false;
+  const arr=[];
+  function add(name,type,bits,channels,extra=[],dict=null){
+    const stride=Math.ceil(w*bits*channels/8),bpp=Math.ceil(bits*channels/8);
+    function row(y,bytes){
+      if(bits<8)bytes.fill(0);
+      for(let x=0,p=0,i=y*w*4;x<w;x++,i+=4){
+        if(bits<8){
+          const sample=dict?dict.get(rgbKey(a,i)):a[i]*((1<<bits)-1)/255;
+          bytes[(x*bits)>>3]|=sample<<(8-bits-((x*bits)&7));continue;
+        }
+        if(dict){bytes[p++]=dict.get(rgbKey(a,i));continue;}
+        for(let j=0;j<channels;j++){
+          const z=a[i+(type===4&&j===1?3:j)];
+          if(bits===16)bytes[p++]=z>>>8;
+          bytes[p++]=z;
+        }
+      }
+    }
+    arr.push({name,type,bits,extra,stride,bpp,row});
+  }
+  const family=gray?'灰度':'RGB';
+  add(family+(opaque?'':'A'),gray?(opaque?0:4):(opaque?2:6),depth,(gray?1:3)+(opaque?0:1));
+  const keyable=!opaque&&binary&&transparentBlack&&!blackInUse;
+  const key=keyable?[chunk('tRNS',new Uint8Array(gray?2:6))]:[];
+  if(keyable)add(family+' + tRNS',gray?0:2,depth,gray?1:3,key);
+  if(gray&&(opaque||keyable)&&depth===8&&grayDepth<8&&!narrow){
+    add('灰度 '+grayDepth+' bit'+(keyable?' + tRNS':''),0,grayDepth,1,key);
+  }
+  if(indexed&&!(icc&&im.gray)){
+    for(const [order,keys] of paletteOrders(im,hist)){
+      const pal=new Uint8Array(keys.length*3),alpha=new Uint8Array(keys.length);
+      let n=0;
+      const dict=new Map(keys.map((k,i)=>{
+        pal[3*i]=k>>>24;pal[3*i+1]=k>>>16;pal[3*i+2]=k>>>8;
+        alpha[i]=k&255;if(alpha[i]!==255)n=i+1;
+        return [k,i];
+      }));
+      const extra=[chunk('PLTE',pal)];
+      if(n)extra.push(chunk('tRNS',alpha.subarray(0,n)));
+      add('索引 · '+order,3,keys.length<=2?1:keys.length<=4?2:keys.length<=16?4:8,1,extra,dict);
+    }
+  }
+  return arr;
+}
+
+return {formats};
+})();
+// src/png/encode.js
+const __unit18=(()=>{
+const { pako }=__unit5;
+const { check, sig, be32, join, chunk, crc, paeth }=__unit0;
+const { formats }=__unit17;
+
+const IDAT_SIZE=8*1024*1024;
+function pngLength(compressed,headerBytes,extraBytes){
+  return 8+25+headerBytes+extraBytes+compressed+Math.ceil(compressed/IDAT_SIZE)*12+12;
+}
+
+function filtered(row,prev,bpp,mode,dst,temp,hist,logs){
+  let best=Infinity;
+  for(let f=mode<5?mode:0;f<=(mode<5?mode:4);f++){
+    let score=0;
+    if(mode===6){hist.fill(0);hist[f]=1;}
+    for(let i=0;i<row.length;i++){
+      const l=i>=bpp?row[i-bpp]:0,u=prev[i],ul=i>=bpp?prev[i-bpp]:0;
+      const pred=f===0?0:f===1?l:f===2?u:f===3?(l+u)>>1:paeth(l,u,ul);
+      const z=(row[i]-pred)&255;
+      temp[i]=z;
+      if(mode===5)score+=z<128?z:256-z;
+      if(mode===6)hist[z]++;
+    }
+    if(mode===6)for(const k of hist)score-=logs[k];
+    if(score<best){best=score;dst[0]=f;dst.set(temp,1);}
+  }
+}
+
+// 逐行产生和滤波，仅统计候选压缩长度。胜者重复同一组参数，直接写入最终 PNG。
+function trial(fmt,h,settings,consume){
+  const {stride,bpp}=fmt,{mode,memLevel,strategy}=settings;
+  const z=new pako.Deflate({level:9,memLevel,strategy,chunkSize:65536});
+  let bytes=0;
+  z.onData=b=>{bytes+=b.length;if(consume)consume(b);};
+  let row=new Uint8Array(stride),prev=new Uint8Array(stride);
+  const temp=new Uint8Array(stride),dst=new Uint8Array(stride+1);
+  const hist=new Uint32Array(256),logs=mode===6?Float64Array.from({length:stride+2},(_,i)=>i?i*Math.log2(i):0):null;
+  for(let y=0;y<h;y++){
+    fmt.row(y,row);
+    filtered(row,prev,bpp,mode,dst,temp,hist,logs);
+    check(z.push(dst,y===h-1)&&!z.err,'PNG 压缩失败 '+(z.msg||''));
+    [row,prev]=[prev,row];
+  }
+  return bytes;
+}
+
+function encode(im,progress=()=>{}){
+  const {w,h}=im,list=formats(im);
+  const headers=im.color.map(([t,a])=>chunk(t,a));
+  const length=chunks=>chunks.reduce((n,b)=>n+b.length,0);
+  const common=length(headers);
+  let winner=null;
+  for(let j=0;j<list.length;j++){
+    const fmt=list[j];
+    let min=Infinity,bestMode=5;
+    function test(mode,memLevel,strategy){
+      const settings={mode,memLevel,strategy};
+      const bytes=trial(fmt,h,settings);
+      if(bytes<min){min=bytes;bestMode=mode;}
+      const total=pngLength(bytes,common,length(fmt.extra));
+      if(!winner||total<winner.total)winner={fmt,settings,total,bytes};
+    }
+    for(let mode=0;mode<7;mode++){
+      test(mode,9,0);
+      if(mode>=5)test(mode,9,1);
+      progress('无损试压 · '+fmt.name+' '+(mode+1)+'/7',.50+.40*(j+(mode+1)/9)/list.length);
+    }
+    test(bestMode,8,0);test(bestMode,8,1);
+  }
+  const {fmt,settings,total,bytes}=winner;
+  const out=new Uint8Array(total);
+  let pos=0;
+  const put=a=>{out.set(a,pos);pos+=a.length;};
+  put(sig);put(chunk('IHDR',join([be32(w),be32(h),Uint8Array.of(fmt.bits,fmt.type,0,0,0)])));
+  for(const a of [...headers,...fmt.extra])put(a);
+  let open=0,start=0,written=0;
+  progress('写入 PNG · '+fmt.name,.91);
+  trial(fmt,h,settings,b=>{
+    for(let i=0;i<b.length;){
+      if(!open){
+        open=Math.min(IDAT_SIZE,bytes-written);
+        check(open>0,'PNG 压缩流较试压时过长');
+        put(be32(open));start=pos;put(Uint8Array.of(73,68,65,84));
+      }
+      const amount=Math.min(open,b.length-i);
+      put(b.subarray(i,i+amount));written+=amount;i+=amount;open-=amount;
+      if(!open)put(be32(crc(out,start,pos)));
+    }
+  });
+  put(chunk('IEND',new Uint8Array()));
+  check(pos===out.length&&written===bytes&&!open,'PNG 封装长度不一致');
+  return {png:out,format:fmt.name,formatCount:list.length,trials:list.length*11,settings};
+}
+
+return {pngLength,encode};
+})();
+// src/engine.js
+const __unit19=(()=>{
+const { sig, check }=__unit0;
+const { geometry }=__unit1;
+const { checkInput, planMemory }=__unit4;
+const { parsePNG }=__unit15;
+const { decodeParsed }=__unit16;
+const { encode }=__unit18;
+const { render }=__unit13;
+
+function verify(png,im){
+  const p=parsePNG(png);
+  check(p.color.length===im.color.length&&p.color.every(([t,b],i)=>{
+    const [want,data]=im.color[i];
+    return t===want&&b.length===data.length&&b.every((v,j)=>v===data[j]);
+  }),'PNG 色彩信息回读不一致');
+  decodeParsed(p,im);
+}
+async function processImage(bytes,config,progress=()=>{},decode=null){
+  const c={...config,sourceBytes:bytes.byteLength};
+  checkInput(c.sourceBytes,c);
+  progress('读取原图',.01);
+  let im;
+  if(sig.every((v,i)=>bytes[i]===v)){
+    const p=parsePNG(bytes),max=p.depth===16?65535:255;
+    planMemory(geometry(p.w,p.h,c),max,c.high?65535:max,c,bytes.length,!!p.meta.iCCP);
+    im=decodeParsed(p);
+  }else{
+    check(decode,'只接受静态 PNG、JPEG 和 WebP');
+    im=await decode(bytes,c);
+  }
+  progress('检查色彩与内存',.04);
+  const out=await render(im,c,progress);
+  im=null;
+  progress('选择无损格式',.5);
+  const {png,...compression}=encode(out,progress);
+  progress('按行回读像素和色彩信息',.97);
+  verify(png,out);
+  progress('完成',1);
+  return {png,geo:out.geo,notes:out.notes,depth:out.max===65535?16:8,info:{...out.info,compression}};
+}
+
+return {verify,processImage};
+})();
+// src/bitmap.js
+const __unit20=(()=>{
+const { ascii }=__unit0;
+const { planMemory }=__unit4;
+const { geometry }=__unit1;
+function detect(a){
+  if(a[0]===255&&a[1]===216)return 'jpeg';
+  if(ascii(a,0,4)==='RIFF'&&ascii(a,8,4)==='WEBP'){
+    if(ascii(a,12,4)==='VP8X'&&(a[20]&2))throw new Error('检测到动画 WebP，请先导出静态帧');
+    return 'webp';
+  }
+  return '';
+}
+// 用未预乘的位图读取 WebP，避免 2D 画布在小 Alpha 处损伤颜色。
+// JPEG 与 WebP 以浏览器校正方向、转换到 sRGB 后的解码结果为准。
+let gl=null;
+function straightBitmap(bmp){
+  const w=bmp.width,h=bmp.height;
+  if(!gl||gl.isContextLost())gl=new OffscreenCanvas(1,1).getContext('webgl',{premultipliedAlpha:false,antialias:false});
+  if(!gl||Math.max(w,h)>gl.getParameter(gl.MAX_TEXTURE_SIZE))return null;
+  const tex=gl.createTexture(),fb=gl.createFramebuffer();
+  try{
+    gl.bindTexture(gl.TEXTURE_2D,tex);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.NEAREST);
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL,false);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,false);
+    gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,bmp);
+    gl.bindFramebuffer(gl.FRAMEBUFFER,fb);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,tex,0);
+    if(gl.checkFramebufferStatus(gl.FRAMEBUFFER)!==gl.FRAMEBUFFER_COMPLETE)return null;
+    const out=new Uint8Array(w*h*4);
+    gl.readPixels(0,0,w,h,gl.RGBA,gl.UNSIGNED_BYTE,out);
+    if(gl.getError()===gl.NO_ERROR&&!gl.isContextLost())return out;
+  }finally{
+    gl.bindFramebuffer(gl.FRAMEBUFFER,null);gl.deleteTexture(tex);gl.deleteFramebuffer(fb);
+  }
+  return null;
+}
+async function decodeBitmap(bytes,c) {
+  const format=detect(bytes);
+  if(!format)throw new Error('支持静态 PNG、JPEG 和 WebP');
+  const bmp=await createImageBitmap(new Blob([bytes],{type:'image/'+format}),
+    {imageOrientation:'from-image',premultiplyAlpha:'none',colorSpaceConversion:'default'});
+  try{
+    const w=bmp.width,h=bmp.height;
+    if(!w||!h||w*h>120000000)throw new Error('图片过大或解码失败');
+    planMemory(geometry(w,h,c),255,c.high?65535:255,{...c,bitmap:true},bytes.length);
+    let data=null;
+    if(format==='webp'){try{data=straightBitmap(bmp);}catch{}}
+    if(!data){
+      const ctx=new OffscreenCanvas(w,h).getContext('2d',{willReadFrequently:true,colorSpace:'srgb'});
+      ctx.drawImage(bmp,0,0);
+      const p=ctx.getImageData(0,0,w,h).data;
+      data=new Uint8Array(p.buffer,p.byteOffset,p.byteLength);
+      if(format==='webp')for(let i=3;i<data.length;i+=4){
+        if(data[i]!==255&&data[i]!==0)throw new Error('当前浏览器无法无损读取半透明 WebP，请启用 WebGL 或先转成 PNG');
+      }
+    }
+    return {w,h,data,max:255,color:[['sRGB',Uint8Array.of(0)]],gray:false};
+  }finally{bmp.close();}
+}
+
+return {decodeBitmap};
+})();
+// src/worker.js
+const __unit21=(()=>{
+const { crc }=__unit0;
+const { geometry }=__unit1;
+const { opticsStats }=__unit3;
+const { checkInput }=__unit4;
+const { render }=__unit13;
+const { processImage }=__unit19;
+const { decodeBitmap }=__unit20;
+
+self.onmessage=async ({data:m})=>{
+  const id=m.id;
+  try{
+    if(m.preview){
+      const g=geometry(m.W,m.H,m.cfg);
+      const c={...m.cfg,rw:g.W,rh:g.H,exact:false,high:false,dither:false,
+        approx:false,tagSRGB:false,memory:128,reserved:0};
+      const im=await render({data:m.data,w:m.w,h:m.h,max:255,color:[]},c);
+      self.postMessage({id,preview:true,data:im.data,w:im.w,h:im.h,g,stats:opticsStats(g)},[im.data.buffer]);
+      return;
+    }
+    checkInput(m.file.size,m.cfg);
+    const file=new Uint8Array(await m.file.arrayBuffer());
+    const result=await processImage(file,m.cfg,(stage,p)=>self.postMessage({id,stage,p}),decodeBitmap);
+    const sum=crc(result.png);
+    self.postMessage({id,result,sum},[result.png.buffer]);
+  }catch(e){self.postMessage({id,error:e.message||String(e)});}
+};
+
+return {};
+})();
+})();</script>
+<script>(()=>{
+'use strict';
+// src/ui/sample.js
+const __unit0=(()=>{
+function makeSample(){
+  const s=document.createElement('canvas');s.width=900;s.height=1125;
+  const t=s.getContext('2d',{willReadFrequently:true});let z=317;
+  const rand=()=>{z=(Math.imul(z,1664525)+1013904223)>>>0;return z/4294967296;};
+  function grad(y,h,list){const g=t.createLinearGradient(0,y,0,y+h);list.forEach((c,i)=>g.addColorStop(i/(list.length-1),c));t.fillStyle=g;t.fillRect(0,y,900,h);}
+  function circle(x,y,r,c){t.fillStyle=c;t.beginPath();t.arc(x,y,r,0,2*Math.PI);t.fill();}
+  function line(x,y,X,Y,w,c){t.strokeStyle=c;t.lineWidth=w;t.beginPath();t.moveTo(x,y);t.lineTo(X,Y);t.stroke();}
+  function fir(x,y,h,c){
+    line(x,y,x,y-h,h*.018,c);t.fillStyle=c;
+    for(let i=0;i<26;i++){
+      const k=.03+.9*i/26,yy=y-h+k*h,r=(.035+.15*k)*h*(.6+rand()*.5);
+      for(const d of [-1,1]){
+        t.beginPath();t.moveTo(x,yy-h*.09);t.lineTo(x+d*r,yy+h*.044*rand());t.lineTo(x,yy-h*.013);t.fill();
+      }
+    }
+  }
+  function ridge(points,base,color,trees=0,rough=7){
+    t.beginPath();t.moveTo(points[0][0],base);let noise=0;
+    const coords=[];
+    for(let i=0;i<points.length-1;i++){
+      const [x,y]=points[i],[X,Y]=points[i+1];
+      for(let j=x;j<X;j+=2){
+        noise=noise*.92+rough*(rand()-.5);
+        const v=y+(Y-y)*(j-x)/(X-x)+noise;
+        t.lineTo(j,v);coords.push([j,v]);
+      }
+    }
+    t.lineTo(points.at(-1)[0],base);t.closePath();t.fillStyle=color;t.fill();
+    if(trees)for(const [x,y] of coords)if(rand()<.23)fir(x,y+3,(.2+rand())*trees,color);
+  }
+  grad(0,760,['#67aaa4','#bad0b6','#ffdc9e','#fbb579']);
+  circle(592,310,108,'#ffedb3');
+  for(let j=0;j<38;j++){
+    const x=rand()*950-80,y=rand()*410+102;
+    for(let i=0;i<8;i++)line(x+rand()*190,y+i*2,x+100+rand()*210,y+i*2,1+rand()*3,'#fff5cc21');
+  }
+  ridge([[-2,482],[170,388],[260,417],[382,363],[525,487],[755,356],[784,366],[904,284]],737,'#d6a778');
+  ridge([[-2,443],[78,397],[188,462],[245,442],[370,519],[557,503],[705,445],[827,409],[904,450]],737,'#aa9980');
+  ridge([[-2,308],[145,410],[211,455],[436,554],[547,573],[681,526],[795,554],[904,503]],737,'#75958a',8);
+  ridge([[-2,438],[110,487],[243,554],[369,636],[486,641],[653,557],[904,387]],754,'#477b73',15);
+  ridge([[-2,501],[125,536],[260,600],[330,617],[474,683],[534,695],[718,672],[904,602]],724,'#235e5b',21);
+  grad(714,415,['#f7ce8f','#71b5a2','#2d7772','#185452']);
+  for(let i=0;i<2400;i++){
+    const x=900*rand(),y=715+rand()*410;
+    const hot=Math.abs(x-598)<(rand()*170+8);
+    line(x,y,x+(hot?8:4)+rand()*65,y,rand()*3+.5,hot?'#ffe3a183':rand()<.55?'#b8d9b849':'#256f6d25');
+  }
+  ridge([[292,723],[487,705],[564,686],[630,645],[730,622],[904,524]],730,'#154c49',49,3);
+  ridge([[-3,572],[136,648],[176,703],[269,740],[394,761]],765,'#0c4141',64,2);
+  ridge([[-2,900],[74,939],[170,967],[315,1047],[390,1094],[600,1130],[908,1130]],1130,'#0a3839',36);
+  ridge([[460,1130],[710,1069],[843,999],[904,933]],1130,'#103f3b',42);
+  for(let i=0;i<80;i++){
+    let x=rand()*300;fir(x,920+x*.55,rand()*125+18,'#0b3736');
+  }
+  for(const [x,y,h] of [[27,1025,460],[115,1020,321],[184,1049,220],[264,1081,184],[821,1065,214],[889,1068,380],[734,1100,137]])fir(x,y,h,'#092f32');
+  for(const [x,y,d] of [[218,222,19],[284,188,27],[343,231,14],[386,189,12],[156,198,11]]){
+    t.beginPath();t.moveTo(x-d,y-d*.4);t.quadraticCurveTo(x-d*.24,y-d*.43,x,y+d*.13);
+    t.quadraticCurveTo(x+d*.2,y-d*.39,x+d,y-d*.62);t.lineWidth=d*.13;t.strokeStyle='#23504b';t.stroke();
+  }
+  const im=t.getImageData(0,0,900,1125);
+  for(let i=0;i<im.data.length;i+=4){const d=(rand()+rand()-1)*13;for(let k=0;k<3;k++)im.data[i+k]+=d;}
+  t.putImageData(im,0,0);return s;
+}
+
+return {makeSample};
+})();
+// src/ui/zip.js
+const __unit1=(()=>{
+function archive(list){
+  const parts=[],dir=[],utf=new TextEncoder();
+  let offset=0,dirLen=0;
+  const put=(a,n,v)=>new DataView(a.buffer).setUint32(n,v,true);
+  const short=(a,n,v)=>new DataView(a.buffer).setUint16(n,v,true);
+  const check=()=>{if(offset+dirLen>0xffffffff-22||list.length>=65535)throw new Error('结果超过 ZIP32 上限，请逐张保存');};
+  check();
+  for(const {name,crc,blob} of list){
+    const label=utf.encode(name),h=new Uint8Array(30),c=new Uint8Array(46);
+    put(h,0,0x04034b50);short(h,4,20);short(h,6,0x800);short(h,12,33);
+    put(h,14,crc);put(h,18,blob.size);put(h,22,blob.size);short(h,26,label.length);
+    put(c,0,0x02014b50);short(c,4,20);c.set(h.subarray(4),6);put(c,42,offset);
+    parts.push(h,label,blob);dir.push(c,label);
+    offset+=h.length+label.length+blob.size;dirLen+=c.length+label.length;check();
+  }
+  const end=new Uint8Array(22);put(end,0,0x06054b50);
+  short(end,8,list.length);short(end,10,list.length);put(end,12,dirLen);put(end,16,offset);
+  return new Blob([...parts,...dir,end],{type:'application/zip'});
+}
+
+return {archive};
+})();
+// src/ui/metrics.js
+const __unit2=(()=>{
+const el=id=>document.getElementById(id);
+function metrics(stats,info){
+  const root=el('metrics');
+  root.replaceChildren();
+  const n=x=>Number(x.toFixed(3));
+  const row=(k,v)=>{
+    const label=document.createElement('dt'),value=document.createElement('dd');
+    label.textContent=k;value.textContent=v;root.append(label,value);
+  };
+  if(stats){
+    row('光圈半径 R',n(stats.R)+' px');
+    row('高斯 σ',n(stats.sigma)+' px');
+    row('组合核单轴方差',n(stats.variance)+' px²');
+    row('组合核单轴 σ',n(stats.effective)+' px');
+    row('含 B 样条的估算 σ',n(stats.total)+' px');
+    row('80% 能量半径',n(stats.ee80)+' px');
+    row('离散核单轴支撑',stats.support+' px');
+    if(info)row('离散核单轴方差',n(stats.discreteVariance)+' px²');
+    row('像素积分',stats.combined?'联合积分':'圆盘面积积分');
+  }else row('画布','尺寸不变，跳过散焦');
+  if(info){
+    const {memory,compression}=info;
+    row('颜色解释',info.profile+(info.narrow?' · 窄范围':''));
+    row('工作内存估算',Math.ceil(memory.peak/1048576)+' MiB');
+    if(stats)row('分块边长上限',memory.tile+' px');
+    row('PNG 编码',compression.format);
+    row('无损试压',compression.formatCount+' 种格式，共 '+compression.trials+' 次');
+  }
+}
+
+return {metrics};
+})();
+// src/ui/app.js
+const __unit3=(()=>{
+const { makeSample }=__unit0;
+const { archive }=__unit1;
+const { metrics }=__unit2;
+
+'use strict';
+const $=id=>document.getElementById(id);
+const sourceURL=URL.createObjectURL(new Blob(['worker'].map(i=>$(i).textContent+'\n'),{type:'text/javascript'}));
+const sample=makeSample();
+const presets=Array.from(document.querySelectorAll('[data-size]'));
+let all=[],active=null,nextId=0,busy=false,original=false,revision=0,timer,previewWorker=null,fullWorker=null;
+const sizes=(w,h)=>w+' × '+h;
+const sizeOf=b=>b<1048576?Math.max(1,Math.round(b/1024))+' KB':(b/1048576).toFixed(2)+' MB';
+const cfg=()=>({rw:+$('rw').value,rh:+$('rh').value,frac:+$('frac').value/100,soft:+$('soft').value,approx:$('approx').checked,tagSRGB:$('tagSRGB').checked,dither:$('dither').checked,memory:+$('memory').value,exact:$('exact').value==='exact',high:$('high').checked});
+const valid=()=>['rw','rh'].every(k=>$(k).validity.valid);
+function gcd(a,b){while(b){const r=a%b;a=b;b=r;}return a;}
+function msg(text,bad=false){$('message').textContent=text;$('message').classList.toggle('danger',bad);}
+function controlState(){
+  const done=all.filter(x=>x.result).length,n=all.length;
+  $('start').disabled=!busy&&(!n||!valid()||done===n);
+  $('controls').disabled=busy;
+  for(const id of ['pick','folder','clear','reset'])$(id).disabled=busy;
+  $('clear').hidden=!n;
+  $('count').textContent=n;
+  $('startText').textContent=busy?'停止处理':n&&done===n?'全部完成':n?'开始处理 · '+(n-done)+' 张':'开始处理';
+  $('saveAll').hidden=!done||busy;
+  $('saveText').textContent=done>1?'保存全部 · ZIP（'+done+' 张）':'保存 PNG';
+  $('progress').hidden=!busy;
+  for(const x of all){x.remove.disabled=busy;x.element.querySelector('.pickitem').disabled=busy&&!x.result;}
+  $('before').disabled=busy;$('after').disabled=busy;
+}
+function init(){
+  $('soft').value=SOFTNESS;$('memory').value=String(MEMORY_MIB);
+  $('approx').checked=false;$('tagSRGB').checked=TAG_SRGB;$('dither').checked=DITHER;
+  $('rw').value=REFERENCE_WIDTH;$('rh').value=REFERENCE_HEIGHT;
+  $('frac').value=100*BLUR_RADIUS;$('high').checked=OUTPUT_16BIT;
+  $('exact').value=EXACT_RATIO?'exact':'one';changed();
+}
+function dropResult(x){
+  if(x.result)URL.revokeObjectURL(x.result.url);
+  x.result=null;x.error='';x.stage='';refresh(x);
+}
+function changed(){
+  if(busy)return;
+  $('softVal').textContent=Number($('soft').value).toFixed(2);
+  $('dither').disabled=$('high').checked;
+  const c=cfg(),ok=valid(),k=gcd(c.rw,c.rh);
+  for(const b of presets){
+    const [w,h]=b.dataset.size.split(',').map(Number);
+    b.setAttribute('aria-pressed',String(ok&&w*c.rh===h*c.rw));
+  }
+  $('ratio').textContent=ok?c.rw/k+' : '+c.rh/k:'—';
+  $('radius').textContent=(+($('frac').value))+'%';
+  $('modeHint').textContent=c.exact?'取能容纳原图的最小整数画布，必要时另一方向也会补边。':'只扩宽或扩高，四舍五入到整像素，比例可能略有偏差。';
+  for(const x of all)dropResult(x);
+  if(!ok)msg('请输入有效的参考宽度和高度',true);
+  else msg('PNG 无损压缩 · 导出前逐像素校验');
+  controlState();schedulePreview();
+}
+function updateMetrics(g){
+  $('srcDim').textContent=sizes(g.w,g.h);$('outDim').textContent=sizes(g.W,g.H);
+  $('zoom').textContent=g.scale>1?'背景放大 '+Number(g.scale.toFixed(3))+' 倍':'比例相同 · 仅重封装';
+  $('radiusPx').textContent=g.scale>1?'约 '+Number(g.R.toFixed(1))+' px':'无需散焦';
+}
+function fit(){
+  const item=$('finished').hidden?$('art'):$('finished');
+  const w=item.naturalWidth||item.width,h=item.naturalHeight||item.height;
+  if(!w||!h)return;
+  const size=Math.min($('stage').clientWidth/w,$('stage').clientHeight/h);
+  item.style.width=Math.floor(w*size)+'px';item.style.height=Math.floor(h*size)+'px';
+}
+new ResizeObserver(fit).observe($('stage'));
+$('finished').onload=fit;
+function showCanvas(c){
+  $('finished').hidden=true;$('art').hidden=false;
+  $('art').width=c.width;$('art').height=c.height;
+  $('art').getContext('2d').drawImage(c,0,0);fit();
+}
+function previewFail(txt){
+  $('metrics').replaceChildren();$('previewError').textContent=txt;$('previewError').hidden=false;
+  $('srcDim').textContent='—';$('outDim').textContent='—';$('zoom').textContent='';$('radiusPx').textContent='';
+}
+function schedulePreview(){
+  const id=++revision;
+  clearTimeout(timer);
+  if(previewWorker){previewWorker.terminate();previewWorker=null;}
+  $('before').setAttribute('aria-pressed',String(original));
+  $('after').setAttribute('aria-pressed',String(!original));
+  $('previewError').hidden=true;
+  $('badge').textContent=active?(active.result?(original?'原图':'已校验'):'预览图'):'示例图';
+  if(busy&&!active?.result)return;
+  if(!valid()){previewFail('请补全参考分辨率');return;}
+  timer=setTimeout(()=>preview(id),90);
+}
+async function preview(id){
+  const x=active,c=cfg();
+  if(x?.result&&!original){
+    updateMetrics(x.result.geo);metrics(x.result.info.stats,x.result.info);$('finished').src=x.result.url;$('finished').hidden=false;$('art').hidden=true;
+    if($('finished').complete)fit();return;
+  }
+  try{
+    let img=sample;
+    if(x){img=new Image();img.src=x.url;await img.decode();}
+    if(id!==revision)return;
+    const W=img.naturalWidth||img.width,H=img.naturalHeight||img.height;
+    const p=c.rw/c.rh;
+    const zoom=Math.min(1,850/Math.max(W,H*p),640/Math.max(H,W/p));
+    const small=document.createElement('canvas');
+    const w=small.width=Math.max(1,Math.round(W*zoom)),h=small.height=Math.max(1,Math.round(H*zoom));
+    const ctx=small.getContext('2d',{willReadFrequently:true});
+    ctx.imageSmoothingQuality='high';ctx.drawImage(img,0,0,w,h);
+    if(original)showCanvas(img===sample?sample:small);
+    const data=ctx.getImageData(0,0,w,h).data;
+    const worker=previewWorker=new Worker(sourceURL);
+    worker.onerror=e=>{if(id===revision)previewFail(e.message||'此浏览器无法启动后台预览');worker.terminate();};
+    worker.onmessage=({data:m})=>{
+      worker.terminate();
+      if(id!==revision)return;
+      previewWorker=null;
+      if(m.error){previewFail(m.error);return;}
+      updateMetrics(m.g);metrics(m.stats,x?.result?.info);
+      if(!original){
+        $('finished').hidden=true;const a=$('art');a.hidden=false;a.width=m.w;a.height=m.h;
+        a.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(m.data.buffer),m.w,m.h),0,0);fit();
+      }
+    };
+    worker.postMessage({preview:true,id,W,H,w,h,data,cfg:c},[data.buffer]);
+  }catch(e){if(id===revision)previewFail('无法显示预览 · '+e.message);}
+}
+
+
+function focusItem(x){
+  active=x;original=false;
+  for(const z of all)z.element.classList.toggle('active',z===x);
+  schedulePreview();
+}
+function refresh(x){
+  const r=x.result;
+  x.status.textContent=x.error||x.stage||(r?sizes(r.geo.W,r.geo.H)+' · '+r.depth+' 位 · '+sizeOf(r.blob.size)+' · 已校验'+(r.notes.length?' · '+r.notes.join(' · '):''):sizeOf(x.file.size)+' · 等待处理');
+  x.status.classList.toggle('danger',!!x.error);
+  x.download.hidden=!r;
+}
+function addFiles(fileList,folder=false){
+  if(busy)return;
+  const files=Array.from(fileList).filter(f=>/\.(png|jpe?g|webp|jfif)$/i.test(f.name)&&
+    !(folder&&/_defocus_\d+x\d+(?:-\d+)?\.png$/i.test(f.name)));
+  if(!files.length){msg('没有找到新的 PNG、JPEG 或 WebP 原图',true);return;}
+  const first=all.length;
+  for(const file of files){
+    const element=document.createElement('div');element.className='item';
+    element.innerHTML='<button class="pickitem"><img alt="" loading="lazy"><div><b></b><small></small></div></button><button class="icon dl" aria-label="保存 PNG" title="保存 PNG" hidden><svg><use href="#down"/></svg></button><button class="icon rm" aria-label="移除" title="移除"><svg><use href="#close"/></svg></button>';
+    const q=s=>element.querySelector(s);
+    const x={file,url:URL.createObjectURL(file),id:++nextId,element,status:q('small'),download:q('.dl'),remove:q('.rm')};
+    q('b').textContent=file.name;q('img').src=x.url;
+    q('.pickitem').title=file.webkitRelativePath||file.name;
+    q('.pickitem').onclick=()=>focusItem(x);
+    x.download.onclick=()=>saveOne(x);x.remove.onclick=()=>remove(x);
+    $('list').appendChild(element);all.push(x);refresh(x);
+  }
+  focusItem(all[first]);
+  controlState();msg('已添加 '+files.length+' 张图片 · 确认设置后开始处理');
+}
+function remove(x){
+  if(busy)return;
+  const index=all.indexOf(x);if(index<0)return;
+  all.splice(index,1);x.element.remove();URL.revokeObjectURL(x.url);dropResult(x);
+  if(x===active)focusItem(all[Math.min(index,all.length-1)]||null);
+  if(!all.length)msg('PNG 无损压缩 · 导出前逐像素校验');
+  controlState();
+}
+function finish(text,bad=false){
+  fullWorker?.terminate();fullWorker=null;busy=false;controlState();schedulePreview();msg(text,bad);
+}
+function run(){
+  if(busy){
+    for(const x of all)if(!x.result){x.stage='';refresh(x);}
+    finish('已停止，完成的图片仍可保存');return;
+  }
+  if(!all.length||!valid())return;
+  const pending=all.filter(x=>!x.result),c=cfg();
+  if(!pending.length)return;
+  clearTimeout(timer);revision++;previewWorker?.terminate();previewWorker=null;
+  busy=true;controlState();$('progress').value=0;
+  for(const x of pending){x.stage='';x.error='';refresh(x);}
+  const worker=fullWorker=new Worker(sourceURL);
+  const nameSet=new Set(all.filter(x=>x.result).map(x=>x.result.name.toLowerCase()));
+  let pos=0;
+  function next(){
+    if(pos===pending.length){
+      const ok=all.filter(x=>x.result).length;
+      finish(ok===all.length?'已通过逐像素校验，可保存结果':'已完成 '+ok+' 张，'+(all.length-ok)+' 张失败，请查看队列',ok!==all.length);
+      return;
+    }
+    const x=pending[pos];x.stage='读取原图';refresh(x);
+    const reserved=all.reduce((sum,v)=>sum+(v.result?.blob.size||0),0);
+    worker.postMessage({id:x.id,file:x.file,cfg:{...c,reserved}});
+  }
+  worker.onerror=e=>{if(worker!==fullWorker)return;finish('后台处理失败 · '+(e.message||'请检查浏览器可用内存'),true);};
+  worker.onmessage=({data:m})=>{
+    if(worker!==fullWorker)return;
+    const x=pending[pos];if(!x||m.id!==x.id)return;
+    if(m.stage){
+      const label=m.stage+' · '+Math.round(m.p*100)+'%';
+      msg('第 '+(pos+1)+' / '+pending.length+' 张 · '+label);
+      x.stage=label;refresh(x);$('progress').value=(pos+m.p)/pending.length;return;
+    }
+    x.stage='';
+    if(m.error){x.error=m.error;}
+    else{
+      const r=m.result,g=r.geo;
+      const base=Array.from(x.file.name.replace(/\.[^.]+$/,'').replace(/[\\/:*?"<>|\x00-\x1f]/g,'_')).slice(0,90).join('')+'_defocus_'+g.p+'x'+g.q;
+      let name=base+'.png';for(let j=2;nameSet.has(name.toLowerCase());j++)name=base+'-'+j+'.png';
+      nameSet.add(name.toLowerCase());
+      const blob=new Blob([r.png],{type:'image/png'});
+      x.result={url:URL.createObjectURL(blob),blob,name,crc:m.sum,geo:g,notes:r.notes,depth:r.depth,info:r.info};
+      if(active===x)schedulePreview();
+    }
+    refresh(x);pos++;next();
+  };
+  next();
+}
+function download(url,name){
+  const a=document.createElement('a');a.download=name;a.href=url;document.body.append(a);a.click();a.remove();
+}
+function saveOne(x){if(x.result)download(x.result.url,x.result.name);}
+$('saveAll').onclick=()=>{
+  const done=all.filter(x=>x.result);
+  if(done.length===1)return saveOne(done[0]);
+  if(!done.length)return;
+  try{
+    const link=URL.createObjectURL(archive(done.map(x=>x.result)));
+    download(link,'defocus-'+done.length+'.zip');setTimeout(()=>URL.revokeObjectURL(link),60000);
+  }catch(e){msg(e.message,true);}
+};
+$('before').onclick=()=>{original=true;schedulePreview();};
+$('after').onclick=()=>{original=false;schedulePreview();};
+$('pick').onclick=()=>$('fileInput').click();$('folder').onclick=()=>$('folderInput').click();
+for(const id of ['fileInput','folderInput'])$(id).onchange=e=>{addFiles(e.target.files,id==='folderInput');e.target.value='';};
+$('clear').onclick=()=>{
+  if(busy)return;
+  for(const x of all){URL.revokeObjectURL(x.url);if(x.result)URL.revokeObjectURL(x.result.url);}
+  all=[];$('list').replaceChildren();focusItem(null);controlState();msg('PNG 无损压缩 · 导出前逐像素校验');
+};
+$('flip').onclick=()=>{const a=$('rw').value;$('rw').value=$('rh').value;$('rh').value=a;changed();};
+$('controls').oninput=changed;
+for(const b of presets)b.onclick=()=>{const [w,h]=b.dataset.size.split(',');$('rw').value=w;$('rh').value=h;changed();};
+$('reset').onclick=init;$('start').onclick=run;
+$('guide').onclick=()=>$('help').showModal();$('closeGuide').onclick=()=>$('help').close();
+async function walk(e,files){
+  if(!e)return;
+  if(e.isFile)files.push(await new Promise((ok,no)=>e.file(ok,no)));
+  else if(e.isDirectory){
+    const reader=e.createReader();
+    for(;;){
+      const batch=await new Promise((ok,no)=>reader.readEntries(ok,no));
+      if(!batch.length)break;
+      for(const child of batch)await walk(child,files);
+    }
+  }
+}
+let dragDepth=0;
+window.addEventListener('dragenter',e=>{e.preventDefault();if(++dragDepth>0&&!busy)$('veil').hidden=false;});
+window.addEventListener('dragover',e=>{e.preventDefault();e.dataTransfer.dropEffect=busy?'none':'copy';});
+window.addEventListener('dragleave',()=>{if(--dragDepth<=0){dragDepth=0;$('veil').hidden=true;}});
+window.addEventListener('drop',async e=>{
+  e.preventDefault();dragDepth=0;$('veil').hidden=true;if(busy)return;
+  const dt=e.dataTransfer,items=Array.from(dt.items||[]),entries=items.map(i=>i.webkitGetAsEntry?.()).filter(Boolean);
+  const backup=Array.from(dt.files);
+  try{
+    if(entries.length){
+      const files=[];for(const ent of entries)await walk(ent,files);
+      addFiles(files,entries.every(e=>e.isDirectory));
+    }else addFiles(backup);
+  }catch{if(backup.length)addFiles(backup);else msg('无法读取拖入的目录，请用选择文件夹按钮',true);}
+});
+init();
+
+return {};
+})();
+})();</script>
+</body></html>
